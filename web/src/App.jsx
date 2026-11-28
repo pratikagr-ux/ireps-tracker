@@ -283,7 +283,7 @@ function LoginScreen({ onSignedIn }) {
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', background: C.bg, padding: 16, boxSizing: 'border-box' }}>
       <form onSubmit={submit} style={{ width: 'min(340px, 100%)', background: C.surf, borderRadius: 12, border: `1px solid ${C.bdr}`, padding: 28, boxShadow: '0 4px 20px rgba(0,0,0,0.06)', boxSizing: 'border-box' }}>
         <div style={{ textAlign: 'center', marginBottom: 20 }}>
-          <div style={{ fontSize: 32, marginBottom: 8 }}>🚂</div>
+          <img src="/logo.png" alt="" style={{ width: 56, height: 56, marginBottom: 8 }} />
           <div style={{ fontSize: 15, fontWeight: 700, color: C.txt }}>Auction Tracker</div>
           <div style={{ fontSize: 12, color: C.sub, marginTop: 4 }}>Sign in to see your bookmarks and rates</div>
         </div>
@@ -1346,6 +1346,10 @@ export default function App() {
   // of selected `location` strings (empty = all), persisted per-browser so
   // it's still set next time you open the app.
   const [dashboardLocationFilters, setDashboardLocationFilters] = useState(loadDashboardLocationFilters);
+  // The chip row itself stays collapsed until opened -- it's not needed
+  // most of the time, and with up to 25 location chips it's a lot of
+  // visual weight to always show above the list it filters.
+  const [showDashboardLocationFilter, setShowDashboardLocationFilter] = useState(false);
   const [newKeyword, setNewKeyword] = useState('');
   const [showInlineKeywordAdd, setShowInlineKeywordAdd] = useState(false);
   const [draggedKeywordId, setDraggedKeywordId] = useState(null);
@@ -1919,7 +1923,7 @@ export default function App() {
       }}>
         <div>
           <div style={{ fontWeight: 700, fontSize: 17, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 20 }}>🚂</span> Auction Tracker
+            <img src="/logo.png" alt="" style={{ width: 24, height: 24 }} /> Auction Tracker
           </div>
           <div style={{ fontSize: 11, color: C.sub, marginTop: 2 }}>
             {latestScan ? (
@@ -2034,8 +2038,24 @@ export default function App() {
           {skippedLotNos.size > 0 && <> · {skippedLotNos.size} skipped (<a href="#" onClick={e => { e.preventDefault(); unskipAllLots(); }}>unskip all</a>)</>}
         </div>
         {upcomingLocations.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ fontSize: 11, color: C.sub, fontWeight: 600 }}>Location:</span>
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button onClick={() => setShowDashboardLocationFilter(o => !o)}
+                style={{
+                  padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                  border: `1px solid ${dashboardLocationFilters.size ? C.blue : C.bdr}`,
+                  background: dashboardLocationFilters.size ? `${C.blue}1a` : '#fff', color: dashboardLocationFilters.size ? C.blue : C.txt,
+                }}>
+                {showDashboardLocationFilter ? '▾' : '▸'} Filter by location{dashboardLocationFilters.size ? ` (${dashboardLocationFilters.size})` : ''}
+              </button>
+              {!showDashboardLocationFilter && dashboardLocationFilters.size > 0 && (
+                <span style={{ fontSize: 11.5, color: C.sub }}>
+                  Showing: {[...dashboardLocationFilters].join(', ')}
+                </span>
+              )}
+            </div>
+            {showDashboardLocationFilter && (
+              <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <button onClick={() => { setDashboardLocationFilters(new Set()); saveDashboardLocationFilters(new Set()); }}
               style={{
                 padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
@@ -2054,6 +2074,8 @@ export default function App() {
                 {name} ({count})
               </button>
             ))}
+              </div>
+            )}
           </div>
         )}
         <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
