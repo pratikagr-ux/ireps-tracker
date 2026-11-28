@@ -50,7 +50,7 @@ export const CITY_CODES = {
   'ERO': 'Kolkata', 'GHY': 'Guwahati', 'HYD': 'Hyderabad', 'JPR': 'Jaipur',
   'LKO': 'Lucknow', 'NRO': 'Delhi', 'PTN': 'Patna', 'RNC': 'Ranchi',
   'RPR': 'Raipur', 'SRO': 'Chennai', 'TVC': 'Trivandrum', 'VAD': 'Vadodara',
-  'VZG': 'Visakhapatnam', 'WRO': 'Mumbai', 'PTK': 'Pathankot',
+  'VZG': 'Visakhapatnam', 'WRO': 'Mumbai', 'PTK': 'Pathankot', 'NJP': 'New Jalpaiguri Junction',
 };
 
 // State for each city CITY_CODES resolves to, for custodianCityState's
@@ -64,6 +64,7 @@ export const CITY_STATES = {
   'Delhi': 'Delhi', 'Patna': 'Bihar', 'Ranchi': 'Jharkhand', 'Raipur': 'Chhattisgarh',
   'Chennai': 'Tamil Nadu', 'Trivandrum': 'Kerala', 'Vadodara': 'Gujarat',
   'Visakhapatnam': 'Andhra Pradesh', 'Mumbai': 'Maharashtra', 'Pathankot': 'Punjab',
+  'New Jalpaiguri Junction': 'West Bengal',
 };
 
 // Common Indian Railways department/role abbreviations as seen in the
@@ -118,6 +119,21 @@ export function custodianCityState(custodian) {
   for (let i = tokens.length - 1; i >= 0; i--) {
     const city = CITY_CODES[tokens[i].toUpperCase()];
     if (city) return CITY_STATES[city] ? `${city}, ${CITY_STATES[city]}` : city;
+  }
+  // Some custodian strings run every token together with no delimiter at
+  // all (e.g. "SSEPWAYSNJP" -- Senior Section Engineer, Permanent Way,
+  // [sub-division] New Jalpaiguri, with no spaces/dashes/slashes
+  // anywhere), so the city code can only be found as the tail of the
+  // whole string rather than as its own split token above. Checked
+  // longest-code-first so a shorter code already in the table never wins
+  // over a more specific longer one that's also a valid suffix match.
+  const joined = raw.toUpperCase().replace(/[\s\-/]+/g, '');
+  const codesByLength = Object.keys(CITY_CODES).sort((a, b) => b.length - a.length);
+  for (const code of codesByLength) {
+    if (joined.endsWith(code)) {
+      const city = CITY_CODES[code];
+      return CITY_STATES[city] ? `${city}, ${CITY_STATES[city]}` : city;
+    }
   }
   return '';
 }
