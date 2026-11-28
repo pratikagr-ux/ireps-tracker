@@ -127,6 +127,15 @@ function custodianLocation(row) {
   const state = detail.State ?? row.detail_state;
   if (loc) return state ? `${loc} (${state})` : loc;
   if (!row.railway) return '';
+  // No catalogue detail synced yet for this lot at all (still backfilling
+  // -- autoscan.py caps detail-fetches per run) -- IREPS's `depot` field
+  // often follows the same "[description]/[code]" shape as Custodian
+  // (e.g. "DIVISIONALSTORES/PRYJ"), so it's worth the same lookup before
+  // falling all the way back to the generic railway-zone guess.
+  if (isIreps) {
+    const depotCityState = custodianCityState(row.depot);
+    if (depotCityState) return depotCityState;
+  }
   return describeLocation(row.railway, row.depot);
 }
 

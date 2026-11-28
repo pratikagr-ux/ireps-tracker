@@ -52,6 +52,10 @@ export const CITY_CODES = {
   'LKO': 'Lucknow', 'NRO': 'Delhi', 'PTN': 'Patna', 'RNC': 'Ranchi',
   'RPR': 'Raipur', 'SRO': 'Chennai', 'TVC': 'Trivandrum', 'VAD': 'Vadodara',
   'VZG': 'Visakhapatnam', 'WRO': 'Mumbai', 'PTK': 'Pathankot', 'NJP': 'New Jalpaiguri Junction',
+  // PRYJ: the *current* code for Prayagraj Junction (renamed from
+  // Allahabad Junction in 2018) -- the community STATION_CODES dataset
+  // below still only has the pre-rename "ALD", not this one.
+  'PRYJ': 'Prayagraj Junction',
 };
 
 // State for each city CITY_CODES resolves to, for custodianCityState's
@@ -65,7 +69,7 @@ export const CITY_STATES = {
   'Delhi': 'Delhi', 'Patna': 'Bihar', 'Ranchi': 'Jharkhand', 'Raipur': 'Chhattisgarh',
   'Chennai': 'Tamil Nadu', 'Trivandrum': 'Kerala', 'Vadodara': 'Gujarat',
   'Visakhapatnam': 'Andhra Pradesh', 'Mumbai': 'Maharashtra', 'Pathankot': 'Punjab',
-  'New Jalpaiguri Junction': 'West Bengal',
+  'New Jalpaiguri Junction': 'West Bengal', 'Prayagraj Junction': 'Uttar Pradesh',
 };
 
 // Common Indian Railways department/role abbreviations as seen in the
