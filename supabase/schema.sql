@@ -270,3 +270,38 @@ alter table lots add column if not exists change_detail jsonb;
 -- up again). change_detail only ever holds the most recent diff, so this
 -- is what lets the UI say "relisted N times" rather than just "changed".
 alter table lots add column if not exists relist_count int not null default 0;
+
+-- Phase 12: exec_sql -- lets Claude (via the service_role key, already
+-- used for every scan script) run future schema migrations directly
+-- through the REST API, instead of a human re-pasting SQL into the
+-- dashboard's SQL editor each time. security definer + the revoke/grant
+-- below restrict it to service_role only: anon/authenticated (what the
+-- deployed app itself uses) can never call it, so it's not a SQL-injection
+-- door for the public-facing app.
+create or replace function exec_sql(query text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  execute query;
+end;
+$$;
+
+revoke all on function exec_sql(text) from public, anon, authenticated;
+grant execute on function exec_sql(text) to service_role;
+
+-- Phase 13: scans.source -- which script's run this row is (IREPS/Matex/
+-- MSTC), so the dashboard can show a "last scanned" line per source
+-- instead of one combined (and, before this, silently mislabeled -- the
+-- single most-recent row was really just whichever script happened to run
+-- last). Existing rows from before this column existed are left null
+-- (unlabeled/legacy) rather than guessed at.
+alter table scans add column if not exists source text;
+
+-- Phase 14: keywords.sort_order -- lets a signed-in user drag-and-drop
+-- their saved keywords into their own preferred order (persisted here);
+-- fetchKeywords() orders by this, falling back to created_at for ties/
+-- nulls (new keywords/legacy rows before this column existed).
+alter table keywords add column if not exists sort_order int;
