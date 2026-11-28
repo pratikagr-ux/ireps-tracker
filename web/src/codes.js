@@ -72,6 +72,88 @@ export const CITY_STATES = {
   'New Jalpaiguri Junction': 'West Bengal', 'Prayagraj Junction': 'Uttar Pradesh',
 };
 
+// [lat, lon] for the same CITY_CODES cities -- separate from STATION_CODES'
+// own coordinates (which only cover codes found in that dataset, and
+// several of these -- NJP/PRYJ -- deliberately aren't, see CITY_CODES'
+// comment) -- used for the "nearest popular city" hint and the Google Maps
+// link below. Approximate city-centre coordinates, fine for that purpose.
+const CITY_COORDS = {
+  'Bhubaneswar': [20.2961, 85.8245], 'Bangalore': [12.9716, 77.5946],
+  'Bhopal': [23.2599, 77.4126], 'Chandigarh': [30.7333, 76.7794],
+  'Kolkata': [22.5726, 88.3639], 'Guwahati': [26.1445, 91.7362],
+  'Hyderabad': [17.3850, 78.4867], 'Jaipur': [26.9124, 75.7873],
+  'Lucknow': [26.8467, 80.9462], 'Delhi': [28.7041, 77.1025],
+  'Patna': [25.5941, 85.1376], 'Ranchi': [23.3441, 85.3096],
+  'Raipur': [21.2514, 81.6296], 'Chennai': [13.0827, 80.2707],
+  'Trivandrum': [8.5241, 76.9366], 'Vadodara': [22.3072, 73.1812],
+  'Visakhapatnam': [17.6868, 83.2185], 'Mumbai': [19.0760, 72.8777],
+  'Pathankot': [32.2746, 75.6527], 'New Jalpaiguri Junction': [26.7271, 88.3953],
+  'Prayagraj Junction': [25.4358, 81.8463],
+};
+
+// Major Indian cities, for the "nearest popular city" hint on the Location
+// column -- distinct from CITY_CODES (which is about matching custodian/
+// depot codes, and includes a few specific junctions that aren't
+// themselves widely "popular"). Approximate city-centre coordinates.
+const POPULAR_CITIES = [
+  ['Delhi', 28.7041, 77.1025], ['Mumbai', 19.0760, 72.8777], ['Bangalore', 12.9716, 77.5946],
+  ['Kolkata', 22.5726, 88.3639], ['Chennai', 13.0827, 80.2707], ['Hyderabad', 17.3850, 78.4867],
+  ['Pune', 18.5204, 73.8567], ['Ahmedabad', 23.0225, 72.5714], ['Surat', 21.1702, 72.8311],
+  ['Jaipur', 26.9124, 75.7873], ['Lucknow', 26.8467, 80.9462], ['Kanpur', 26.4499, 80.3319],
+  ['Nagpur', 21.1458, 79.0882], ['Indore', 22.7196, 75.8577], ['Bhopal', 23.2599, 77.4126],
+  ['Patna', 25.5941, 85.1376], ['Vadodara', 22.3072, 73.1812], ['Ludhiana', 30.9010, 75.8573],
+  ['Agra', 27.1767, 78.0081], ['Nashik', 19.9975, 73.7898], ['Ranchi', 23.3441, 85.3096],
+  ['Raipur', 21.2514, 81.6296], ['Guwahati', 26.1445, 91.7362], ['Chandigarh', 30.7333, 76.7794],
+  ['Thiruvananthapuram', 8.5241, 76.9366], ['Kochi', 9.9312, 76.2673], ['Coimbatore', 11.0168, 76.9558],
+  ['Visakhapatnam', 17.6868, 83.2185], ['Bhubaneswar', 20.2961, 85.8245], ['Amritsar', 31.6340, 74.8723],
+  ['Varanasi', 25.3176, 82.9739], ['Dehradun', 30.3165, 78.0322], ['Jodhpur', 26.2389, 73.0243],
+  ['Jabalpur', 23.1815, 79.9864], ['Gwalior', 26.2183, 78.1828], ['Vijayawada', 16.5062, 80.6480],
+  ['Madurai', 9.9252, 78.1198], ['Siliguri', 26.7271, 88.3953], ['Prayagraj', 25.4358, 81.8463],
+  ['Dhanbad', 23.7957, 86.4304], ['Jamshedpur', 22.8046, 86.2029], ['Rajkot', 22.3039, 70.8022],
+  ['Tinsukia', 27.4906, 95.3604],
+];
+
+// Great-circle distance in km -- fine for "nearest popular city" and a
+// ballpark "how far is this" figure; not meant to approximate road
+// distance (the Google Maps link below gives the real, routed distance).
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// The nearest POPULAR_CITIES entry to a given point, with its distance --
+// or null when there's nothing to compare against (lat/lon unknown).
+export function nearestPopularCity(lat, lon) {
+  if (lat == null || lon == null) return null;
+  let best = null;
+  for (const [name, clat, clon] of POPULAR_CITIES) {
+    const km = haversineKm(lat, lon, clat, clon);
+    if (!best || km < best.km) best = { name, km };
+  }
+  return best;
+}
+
+// Fixed reference point for the "distance from Raipur" the Location
+// column's Google Maps link shows (via real driving directions, not the
+// haversineKm approximation above).
+const RAIPUR = { lat: 21.2514, lon: 81.6296 };
+
+// A Google Maps *directions* link (Raipur -> this place) rather than a
+// plain marker -- Maps itself then shows the real route and driving
+// distance/time, which is both simpler than computing it ourselves and
+// more useful (actual roads, not a straight line). Falls back to a plain
+// text search when coordinates aren't known for this place (still usable,
+// just without the pre-filled Raipur origin).
+export function mapsUrl({ lat, lon, text }) {
+  if (lat != null && lon != null) {
+    return `https://www.google.com/maps/dir/?api=1&origin=${RAIPUR.lat},${RAIPUR.lon}&destination=${lat},${lon}`;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${text}, India`)}`;
+}
+
 // Common Indian Railways department/role abbreviations as seen in the
 // "Custodian" field of a lot's catalogue detail (e.g. "SSE PWAY MNI",
 // "DMS-MISC-AMV-LKO"). Best-effort -- an unrecognized token is left as-is
@@ -133,15 +215,22 @@ export function decipherCustodian(custodian) {
 // the same problem.
 const NON_PLACE_WORDS = new Set(['NEW', 'OLD', 'JN']);
 
+// Returns {name, state, lat, lon} (lat/lon null when unknown) or null.
 function lookupCode(key) {
   if (CUSTODIAN_ABBREVIATIONS[key] || NON_PLACE_WORDS.has(key)) return null;
   const city = CITY_CODES[key];
-  if (city) return [city, CITY_STATES[city] || ''];
-  return STATION_CODES[key] || null;
+  if (city) {
+    const [lat, lon] = CITY_COORDS[city] || [];
+    return { name: city, state: CITY_STATES[city] || '', lat: lat ?? null, lon: lon ?? null };
+  }
+  const st = STATION_CODES[key];
+  if (!st) return null;
+  const [name, state, lat, lon] = st;
+  return { name, state: state || '', lat: lat ?? null, lon: lon ?? null };
 }
 
-function formatCityState([city, state]) {
-  return state ? `${city}, ${state}` : city;
+function placeText({ name, state }) {
+  return state ? `${name}, ${state}` : name;
 }
 
 // The Location column wants a plain "City, State" (e.g. "SSE/PWAY/BG/PTK"
@@ -149,15 +238,16 @@ function formatCityState([city, state]) {
 // department expansion -- scans the custodian string's tokens from the end
 // (the city/depot code is reliably the most specific, last-listed token,
 // e.g. "...-BG-PTK") for the first one a known code table recognizes.
-// Returns '' when nothing matches, so the caller can fall back to
-// decipherCustodian instead of showing nothing.
-export function custodianCityState(custodian) {
+// Returns null when nothing matches, so the caller can fall back to
+// decipherCustodian instead of showing nothing. custodianCityState below
+// is the plain-text-only convenience wrapper most callers want.
+export function resolvePlace(custodian) {
   const raw = (custodian || '').trim();
-  if (!raw) return '';
+  if (!raw) return null;
   const tokens = raw.split(/[\s\-/]+/).filter(Boolean);
   for (let i = tokens.length - 1; i >= 0; i--) {
     const hit = lookupCode(tokens[i].toUpperCase());
-    if (hit) return formatCityState(hit);
+    if (hit) return { ...hit, text: placeText(hit) };
   }
   // Some custodian strings run every token together with no delimiter at
   // all (e.g. "SSEPWAYSNJP" -- Senior Section Engineer, Permanent Way,
@@ -176,11 +266,15 @@ export function custodianCityState(custodian) {
   const cityCodesByLength = Object.keys(CITY_CODES).sort((a, b) => b.length - a.length);
   for (const code of cityCodesByLength) {
     if (joined.endsWith(code)) {
-      const city = CITY_CODES[code];
-      return formatCityState([city, CITY_STATES[city] || '']);
+      const hit = lookupCode(code);
+      if (hit) return { ...hit, text: placeText(hit) };
     }
   }
-  return '';
+  return null;
+}
+
+export function custodianCityState(custodian) {
+  return resolvePlace(custodian)?.text || '';
 }
 
 export function describeRailway(railway) {

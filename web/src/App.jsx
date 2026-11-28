@@ -10,7 +10,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { supabase } from './supabaseClient.js';
 import * as DB from './dataClient.js';
-import { describeLocation, describeRailway, decipherCustodian, custodianCityState, CITY_CODES } from './codes.js';
+import { describeLocation, describeRailway, decipherCustodian, custodianCityState, resolvePlace, nearestPopularCity, mapsUrl, CITY_CODES } from './codes.js';
 import { daysToAuction, formatDaysTo } from './dates.js';
 import './App.css';
 
@@ -109,7 +109,12 @@ function landingCost(row) {
 // payload, repeated across up to 500 rows. A row with the FULL `detail`
 // object already loaded (e.g. after LotDetailModal's own lazy fetch) takes
 // precedence over the flat fields, which is then just a stale subset.
-function custodianLocation(row) {
+// Everything the Location column needs: display text, coordinates when
+// known (so the cell can link out to a map and show a "nearest popular
+// city" hint), '' / null otherwise. custodianLocation(row) below is the
+// plain-text-only convenience wrapper the many places that only ever
+// wanted a string (print, PDF, CSV-ish exports) keep using unchanged.
+function custodianLocationInfo(row) {
   const detail = row.detail || {};
   // For IREPS, the catalogue's own "Custodian" field (e.g.
   // "SSE/PWAY/BG/PTK") is what actually identifies where the material
@@ -118,25 +123,41 @@ function custodianLocation(row) {
   // they fall through unchanged. Falls back to the fuller department-by-
   // department decipherment when no token resolves to a known city (so an
   // unrecognized custodian string still shows something rather than
-  // nothing), and to the zone/depot guess below when there's no custodian
-  // at all.
+  // nothing, just without coordinates to link out with), and to the
+  // zone/depot guess below when there's no custodian at all.
   const isIreps = !row.source || row.source === 'IREPS';
   const custodian = detail.Custodian ?? row.custodian;
-  if (isIreps && custodian) return custodianCityState(custodian) || decipherCustodian(custodian);
+  if (isIreps && custodian) {
+    const place = resolvePlace(custodian);
+    if (place) return { text: place.text, lat: place.lat, lon: place.lon };
+    return { text: decipherCustodian(custodian), lat: null, lon: null };
+  }
   const loc = detail.Location ?? row.detail_location;
   const state = detail.State ?? row.detail_state;
-  if (loc) return state ? `${loc} (${state})` : loc;
-  if (!row.railway) return '';
+  if (loc) return { text: state ? `${loc} (${state})` : loc, lat: null, lon: null };
+  if (!row.railway) return { text: '', lat: null, lon: null };
   // No catalogue detail synced yet for this lot at all (still backfilling
   // -- autoscan.py caps detail-fetches per run) -- IREPS's `depot` field
   // often follows the same "[description]/[code]" shape as Custodian
   // (e.g. "DIVISIONALSTORES/PRYJ"), so it's worth the same lookup before
   // falling all the way back to the generic railway-zone guess.
   if (isIreps) {
-    const depotCityState = custodianCityState(row.depot);
-    if (depotCityState) return depotCityState;
+    const depotPlace = resolvePlace(row.depot);
+    if (depotPlace) return { text: depotPlace.text, lat: depotPlace.lat, lon: depotPlace.lon };
   }
-  return describeLocation(row.railway, row.depot);
+  return { text: describeLocation(row.railway, row.depot), lat: null, lon: null };
+}
+
+function custodianLocation(row) {
+  return custodianLocationInfo(row).text;
+}
+
+// Attaches a row's resolved Location column fields (text + coordinates)
+// in one place -- used as the .map() callback everywhere a fetched batch
+// of lots needs them (the Lots table, Watchlist, keyword matches).
+function withLocation(row) {
+  const info = custodianLocationInfo(row);
+  return { ...row, location: info.text, locationLat: info.lat, locationLon: info.lon };
 }
 
 // Which of the user's saved keywords this lot actually matches -- the same
@@ -148,6 +169,30 @@ function matchingKeywordsFor(row, keywordList) {
   if (!keywordList || !keywordList.length) return [];
   const text = `${row.material_descr || ''} ${row.category || ''}`.toLowerCase();
   return keywordList.filter(k => text.includes(k.keyword.toLowerCase()));
+}
+
+// The Location column's content: the resolved place name as a link to
+// Google Maps (driving directions from Raipur, when we know the place's
+// coordinates -- otherwise a plain text search, so the link still works,
+// just without the pre-filled Raipur origin), plus -- when we do have
+// coordinates -- a small "near <nearest popular city>" hint right under
+// it, since the resolved place itself is sometimes a small station a
+// reader won't recognize on its own (e.g. "Panitola" near Tinsukia).
+function LocationLink({ text, lat, lon }) {
+  if (!text) return null;
+  const near = lat != null ? nearestPopularCity(lat, lon) : null;
+  return (
+    <>
+      <a href={mapsUrl({ lat, lon, text })} target="_blank" rel="noopener noreferrer"
+        title="Open in Google Maps (driving directions from Raipur)"
+        style={{ color: C.blue, textDecoration: 'none' }}>
+        {text}
+      </a>
+      {near && near.km >= 3 && (
+        <div style={{ fontSize: 10, color: C.sub, marginTop: 1 }}>near {near.name} (~{Math.round(near.km)} km)</div>
+      )}
+    </>
+  );
 }
 
 function KeywordMatchChips({ row, keywords }) {
@@ -1503,7 +1548,7 @@ export default function App() {
       const corrected = status === 'active'
         ? rows.filter(r => { const d = daysToAuction(r.next_auction); return d === null || d >= 0; })
         : rows;
-      setLots(corrected.map(r => ({ ...r, location: custodianLocation(r) })));
+      setLots(corrected.map(withLocation));
       setBookmarkedSet(bmSet);
       setSourceCounts(srcCounts);
       setStatusCounts(stCounts);
@@ -1547,7 +1592,7 @@ export default function App() {
   const loadBookmarks = useCallback(async () => {
     try {
       const rows = await DB.fetchBookmarks();
-      setBookmarks(rows.map(r => ({ ...r, location: custodianLocation(r) })));
+      setBookmarks(rows.map(withLocation));
     } catch (e) {
       setErr(e.message || String(e));
     }
@@ -1626,7 +1671,7 @@ export default function App() {
   useEffect(() => {
     if (!session || !keywords.length) { setKeywordMatches([]); return; }
     DB.fetchKeywordMatches(keywords.map(k => k.keyword))
-      .then(rows => setKeywordMatches(rows.map(r => ({ ...r, location: custodianLocation(r) }))))
+      .then(rows => setKeywordMatches(rows.map(withLocation)))
       .catch(e => setErr(e.message || String(e)));
   }, [sessionUserId, keywords]);
 
@@ -2316,7 +2361,11 @@ export default function App() {
                   {sourceColumns.some(c => c.id === 'source') && visibleCols.source && <td style={td}><SourceBadge source={row.source} /></td>}
                   {sourceColumns.some(c => c.id === 'railway') && visibleCols.railway && <td style={td}>{row.railway}</td>}
                   {sourceColumns.some(c => c.id === 'depot') && visibleCols.depot && <td style={td}>{row.depot}</td>}
-                  {visibleCols.location && <td style={{ ...td, whiteSpace: 'normal' }} title={row.change_tag === 'updated' ? changeTooltip(row) : undefined}>{row.location}</td>}
+                  {visibleCols.location && (
+                    <td style={{ ...td, whiteSpace: 'normal' }} title={row.change_tag === 'updated' ? changeTooltip(row) : undefined}>
+                      <LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} />
+                    </td>
+                  )}
                   <td style={td} title={row.lot_no}>{row.lot_no}</td>
                   {visibleCols.qty_unit && <td style={td}>{row.qty_unit}</td>}
                   {visibleCols.category && <td style={td} title={row.category}>{row.category}</td>}
@@ -2623,7 +2672,7 @@ function WatchlistRow({ row, selected, onToggleSelect, onRemove, onDetails, onEd
       <td style={td}>{row.railway}</td>
       <td style={td}>{row.depot}</td>
       <td style={td}>{row.lot_no}</td>
-      <td style={{ ...td, whiteSpace: 'normal' }}>{row.location}</td>
+      <td style={{ ...td, whiteSpace: 'normal' }}><LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} /></td>
       <td style={td}>{row.qty_unit}</td>
       <td style={td}>{row.category}</td>
       <td style={{ ...td, whiteSpace: 'normal', maxWidth: 240 }}>
@@ -2741,7 +2790,7 @@ function FullLotRow({ row, onDetails, keywords }) {
       <td style={td}><SourceBadge source={row.source} /></td>
       <td style={td}>{row.railway}</td>
       <td style={td}>{row.depot}</td>
-      <td style={{ ...td, whiteSpace: 'normal' }}>{row.location}</td>
+      <td style={{ ...td, whiteSpace: 'normal' }}><LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} /></td>
       <td style={td} title={row.lot_no}>{row.lot_no}</td>
       <td style={td}>{row.qty_unit}</td>
       <td style={td} title={row.category}>{row.category}</td>
