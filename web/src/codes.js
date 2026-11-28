@@ -50,7 +50,20 @@ export const CITY_CODES = {
   'ERO': 'Kolkata', 'GHY': 'Guwahati', 'HYD': 'Hyderabad', 'JPR': 'Jaipur',
   'LKO': 'Lucknow', 'NRO': 'Delhi', 'PTN': 'Patna', 'RNC': 'Ranchi',
   'RPR': 'Raipur', 'SRO': 'Chennai', 'TVC': 'Trivandrum', 'VAD': 'Vadodara',
-  'VZG': 'Visakhapatnam', 'WRO': 'Mumbai',
+  'VZG': 'Visakhapatnam', 'WRO': 'Mumbai', 'PTK': 'Pathankot',
+};
+
+// State for each city CITY_CODES resolves to, for custodianCityState's
+// "City, State" Location display below. Deliberately only cities we're
+// confident about -- add more here as new codes turn up in the data rather
+// than guessing.
+export const CITY_STATES = {
+  'Bhubaneswar': 'Odisha', 'Bangalore': 'Karnataka', 'Bhopal': 'Madhya Pradesh',
+  'Chandigarh': 'Chandigarh', 'Kolkata': 'West Bengal', 'Guwahati': 'Assam',
+  'Hyderabad': 'Telangana', 'Jaipur': 'Rajasthan', 'Lucknow': 'Uttar Pradesh',
+  'Delhi': 'Delhi', 'Patna': 'Bihar', 'Ranchi': 'Jharkhand', 'Raipur': 'Chhattisgarh',
+  'Chennai': 'Tamil Nadu', 'Trivandrum': 'Kerala', 'Vadodara': 'Gujarat',
+  'Visakhapatnam': 'Andhra Pradesh', 'Mumbai': 'Maharashtra', 'Pathankot': 'Punjab',
 };
 
 // Common Indian Railways department/role abbreviations as seen in the
@@ -89,6 +102,24 @@ export function decipherCustodian(custodian) {
   const decipheredChanged = expanded.some((e, i) => e !== tokens[i]);
   if (!decipheredChanged) return raw;
   return `${raw} (${expanded.join(' - ')})`;
+}
+
+// The Location column wants a plain "City, State" (e.g. "SSE/PWAY/BG/PTK"
+// -> "Pathankot, Punjab"), not decipherCustodian's full department-by-
+// department expansion -- scans the custodian string's tokens from the end
+// (the city/depot code is reliably the most specific, last-listed token,
+// e.g. "...-BG-PTK") for the first one CITY_CODES recognizes. Returns ''
+// when no token matches a known city code, so the caller can fall back to
+// decipherCustodian instead of showing nothing.
+export function custodianCityState(custodian) {
+  const raw = (custodian || '').trim();
+  if (!raw) return '';
+  const tokens = raw.split(/[\s\-/]+/).filter(Boolean);
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const city = CITY_CODES[tokens[i].toUpperCase()];
+    if (city) return CITY_STATES[city] ? `${city}, ${CITY_STATES[city]}` : city;
+  }
+  return '';
 }
 
 export function describeRailway(railway) {

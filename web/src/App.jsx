@@ -10,7 +10,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { supabase } from './supabaseClient.js';
 import * as DB from './dataClient.js';
-import { describeLocation, describeRailway, decipherCustodian, CITY_CODES } from './codes.js';
+import { describeLocation, describeRailway, decipherCustodian, custodianCityState, CITY_CODES } from './codes.js';
 import { daysToAuction, formatDaysTo } from './dates.js';
 import './App.css';
 
@@ -112,12 +112,17 @@ function landingCost(row) {
 function custodianLocation(row) {
   const detail = row.detail || {};
   // For IREPS, the catalogue's own "Custodian" field (e.g.
-  // "DMS-MISC-AMV-LKO") is what actually identifies who holds the
-  // material -- show it deciphered rather than the free-text "Location"
-  // field. Matex/MSTC have no such field, so they fall through unchanged.
+  // "SSE/PWAY/BG/PTK") is what actually identifies where the material
+  // sits -- show its plain city/state ("Pathankot, Punjab") rather than
+  // the free-text "Location" field. Matex/MSTC have no Custodian field, so
+  // they fall through unchanged. Falls back to the fuller department-by-
+  // department decipherment when no token resolves to a known city (so an
+  // unrecognized custodian string still shows something rather than
+  // nothing), and to the zone/depot guess below when there's no custodian
+  // at all.
   const isIreps = !row.source || row.source === 'IREPS';
   const custodian = detail.Custodian ?? row.custodian;
-  if (isIreps && custodian) return decipherCustodian(custodian);
+  if (isIreps && custodian) return custodianCityState(custodian) || decipherCustodian(custodian);
   const loc = detail.Location ?? row.detail_location;
   const state = detail.State ?? row.detail_state;
   if (loc) return state ? `${loc} (${state})` : loc;
@@ -1261,6 +1266,7 @@ export default function App() {
   const [selected, setSelected] = useState(new Set());
   const [selectedWatch, setSelectedWatch] = useState(new Set());
   const [visibleCols, setVisibleCols] = useState(loadVisibleCols);
+  const [navCollapsed, setNavCollapsed] = useState(loadNavCollapsed);
   const [expandedCategory, setExpandedCategory] = useState(null);
   const [divisionFilters, setDivisionFilters] = useState(new Set());
   const [subDivisionFilters, setSubDivisionFilters] = useState(new Set());
@@ -1813,21 +1819,34 @@ export default function App() {
       {err && <div style={{ margin: 16, padding: 10, background: '#fef2f2', color: C.red, borderRadius: 6, fontSize: 13 }}>{err}</div>}
 
       <div className="app-shell" style={{ display: 'flex', alignItems: 'flex-start' }}>
-        <nav className="app-nav" style={{ width: 196, flexShrink: 0, borderRight: `1px solid ${C.bdr}`, padding: '16px 0' }}>
+        <nav className="app-nav" style={{ width: navCollapsed ? 56 : 196, flexShrink: 0, borderRight: `1px solid ${C.bdr}`, padding: '16px 0', position: 'relative', transition: 'width 0.15s ease' }}>
+          <button onClick={() => { const next = !navCollapsed; setNavCollapsed(next); try { localStorage.setItem(NAV_COLLAPSED_STORAGE_KEY, next ? '1' : '0'); } catch { /* ignore */ } }}
+            title={navCollapsed ? 'Expand sidebar' : 'Collapse sidebar — more room for the table'}
+            className="nav-collapse-toggle"
+            style={{
+              position: 'absolute', top: 2, right: -12, width: 22, height: 22, borderRadius: '50%',
+              border: `1px solid ${C.bdr}`, background: '#fff', color: C.sub, cursor: 'pointer',
+              fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 5, padding: 0,
+            }}>
+            {navCollapsed ? '»' : '«'}
+          </button>
           {TABS.map(t => {
             const active = activeTab === t.id;
             return (
-              <button key={t.id} className={active ? '' : 'nav-btn'} onClick={() => setActiveTab(t.id)} style={{
-                display: 'flex', alignItems: 'center', gap: 9, width: 'calc(100% - 10px)', textAlign: 'left', padding: '9px 16px 9px 17px',
-                margin: '1px 0', border: 'none', borderRadius: '0 999px 999px 0',
-                background: active ? `${C.blue}14` : 'transparent',
-                borderLeft: `3px solid ${active ? C.blue : 'transparent'}`,
-                color: active ? C.blue : C.txt, fontWeight: active ? 600 : 400,
-                fontSize: 13, cursor: 'pointer',
-              }}>
+              <button key={t.id} className={active ? '' : 'nav-btn'} onClick={() => setActiveTab(t.id)}
+                title={navCollapsed ? t.label : undefined}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: navCollapsed ? 0 : 9, justifyContent: navCollapsed ? 'center' : 'flex-start',
+                  width: 'calc(100% - 10px)', textAlign: 'left', padding: navCollapsed ? '9px 0' : '9px 16px 9px 17px',
+                  margin: '1px 0', border: 'none', borderRadius: '0 999px 999px 0',
+                  background: active ? `${C.blue}14` : 'transparent',
+                  borderLeft: `3px solid ${active ? C.blue : 'transparent'}`,
+                  color: active ? C.blue : C.txt, fontWeight: active ? 600 : 400,
+                  fontSize: 13, cursor: 'pointer',
+                }}>
                 <span style={{ fontSize: 14, opacity: active ? 1 : 0.75 }}>{t.icon}</span>
-                <span style={{ flex: 1 }}>{t.label}</span>
-                {t.count !== undefined && (
+                {!navCollapsed && <span style={{ flex: 1 }}>{t.label}</span>}
+                {!navCollapsed && t.count !== undefined && (
                   <span style={{
                     fontSize: 10.5, fontWeight: 700, color: active ? '#fff' : C.sub,
                     background: active ? C.blue : C.bdrSoft, borderRadius: 999, padding: '1px 6px', minWidth: 8, textAlign: 'center',
@@ -2198,16 +2217,20 @@ export default function App() {
               }}>
               All ({withinDivision.length})
             </button>
-            {subDivisions.map(([name, count]) => (
-              <button key={name} onClick={() => toggleInSet(setSubDivisionFilters, name)}
-                style={{
-                  padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                  border: `1px solid ${subDivisionFilters.has(name) ? C.red : C.bdr}`,
-                  background: subDivisionFilters.has(name) ? `${C.red}1a` : '#fff', color: subDivisionFilters.has(name) ? C.red : C.txt,
-                }}>
-                {name} ({count})
-              </button>
-            ))}
+            {subDivisions.map(([name, count]) => {
+              const cityState = custodianCityState(name);
+              return (
+                <button key={name} onClick={() => toggleInSet(setSubDivisionFilters, name)}
+                  title={cityState || undefined}
+                  style={{
+                    padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                    border: `1px solid ${subDivisionFilters.has(name) ? C.red : C.bdr}`,
+                    background: subDivisionFilters.has(name) ? `${C.red}1a` : '#fff', color: subDivisionFilters.has(name) ? C.red : C.txt,
+                  }}>
+                  {name} ({count})
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -2623,7 +2646,13 @@ function WatchlistRow({ row, selected, onToggleSelect, onRemove, onDetails, onEd
 // horizontal scrollbar -- on every table below that opts into
 // tableLayout:'fixed' with explicit per-column widths.
 const th = { padding: '8px 10px', fontSize: 11, fontWeight: 600, color: C.sub, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
-const td = { padding: '7px 10px', verticalAlign: 'top', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
+// Wraps by default (rows just grow taller for long content) rather than
+// single-line ellipsis-truncating -- cells that are reliably short
+// (Source, Tag, checkboxes) can still override back to nowrap, but most
+// content (material descriptions, deciphered locations) was getting cut
+// off with no indication there was more beyond hovering for the title
+// tooltip.
+const td = { padding: '7px 10px', verticalAlign: 'top', whiteSpace: 'normal', wordBreak: 'break-word' };
 // Kept as an alias (same styling as td now) so existing call sites that
 // pass a maxWidth override alongside it keep working unchanged.
 const clipTd = td;
@@ -2774,6 +2803,12 @@ function loadVisibleCols() {
   } catch {
     return defaults;
   }
+}
+
+// ── Sidebar collapse (per-browser, via localStorage) ────────────────────
+const NAV_COLLAPSED_STORAGE_KEY = 'auctionTracker.navCollapsed';
+function loadNavCollapsed() {
+  try { return localStorage.getItem(NAV_COLLAPSED_STORAGE_KEY) === '1'; } catch { return false; }
 }
 
 function ColumnPicker({ visible, onChange, columns = LOT_COLUMNS }) {

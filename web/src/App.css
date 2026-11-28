@@ -85,6 +85,12 @@ table tbody tr:hover { background: #fafbfc; }
     padding: 8px 10px !important;
     gap: 6px;
   }
+  /* Mobile's nav is already a compact horizontal strip -- the
+     desktop-only collapse toggle (which shrinks a vertical sidebar) has
+     nothing useful to do here. */
+  .nav-collapse-toggle {
+    display: none !important;
+  }
   .app-nav button {
     flex: 0 0 auto;
     white-space: nowrap;
