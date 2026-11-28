@@ -1,6 +1,7 @@
 // Ported from ireps_codes.py — static lookup tables for decoding IREPS
 // railway/production-unit codes and common depot abbreviations into
 // human-readable names and locations. Keep in sync with the Python version.
+import STATION_CODES from './stationCodes.json';
 export const RAILWAY_LOCATIONS = {
   'BLW': ['Banaras Locomotive Works', 'Varanasi, Uttar Pradesh'],
   'CENTRAL RLY': ['Central Railway', 'Mumbai (CSMT), Maharashtra'],
@@ -105,34 +106,74 @@ export function decipherCustodian(custodian) {
   return `${raw} (${expanded.join(' - ')})`;
 }
 
+// Looks up a single uppercased token against CITY_CODES first (a small,
+// hand-verified table -- zone/regional-office abbreviations, plus a few
+// specific corrections confirmed against real data, e.g. PTK/NJP), then
+// STATION_CODES (~8,660 real Indian Railways station codes -> [name,
+// state], from the CC0 datameet/railways dataset -- https://github.com/
+// datameet/railways -- not every entry has a state, which is why this
+// returns the pair rather than a pre-joined string). A token that's
+// already a recognized department/role abbreviation (CUSTODIAN_
+// ABBREVIATIONS -- "SE", "SR", "PW", "DME", "DEE", "SD", "GSD" all turned
+// out to ALSO be real, unrelated stations' codes) is excluded -- we
+// already have a confident, non-geographic reading of that exact token,
+// so it should never be reinterpreted as a place. CITY_CODES wins over
+// STATION_CODES on a collision since it's the one we've specifically
+// checked.
+// Ordinary English words that happen to also be some unrelated station's
+// code (found by testing real custodian strings against STATION_CODES,
+// not a general wordlist -- e.g. "NEW" is Nivari, UP; "JN" -- commonly
+// just short for "Junction" inside a station's own name, not a code on
+// its own -- is Jhund). Add to this as more turn up; CUSTODIAN_
+// ABBREVIATIONS below covers the department/role-abbreviation half of
+// the same problem.
+const NON_PLACE_WORDS = new Set(['NEW', 'OLD', 'JN']);
+
+function lookupCode(key) {
+  if (CUSTODIAN_ABBREVIATIONS[key] || NON_PLACE_WORDS.has(key)) return null;
+  const city = CITY_CODES[key];
+  if (city) return [city, CITY_STATES[city] || ''];
+  return STATION_CODES[key] || null;
+}
+
+function formatCityState([city, state]) {
+  return state ? `${city}, ${state}` : city;
+}
+
 // The Location column wants a plain "City, State" (e.g. "SSE/PWAY/BG/PTK"
 // -> "Pathankot, Punjab"), not decipherCustodian's full department-by-
 // department expansion -- scans the custodian string's tokens from the end
 // (the city/depot code is reliably the most specific, last-listed token,
-// e.g. "...-BG-PTK") for the first one CITY_CODES recognizes. Returns ''
-// when no token matches a known city code, so the caller can fall back to
+// e.g. "...-BG-PTK") for the first one a known code table recognizes.
+// Returns '' when nothing matches, so the caller can fall back to
 // decipherCustodian instead of showing nothing.
 export function custodianCityState(custodian) {
   const raw = (custodian || '').trim();
   if (!raw) return '';
   const tokens = raw.split(/[\s\-/]+/).filter(Boolean);
   for (let i = tokens.length - 1; i >= 0; i--) {
-    const city = CITY_CODES[tokens[i].toUpperCase()];
-    if (city) return CITY_STATES[city] ? `${city}, ${CITY_STATES[city]}` : city;
+    const hit = lookupCode(tokens[i].toUpperCase());
+    if (hit) return formatCityState(hit);
   }
   // Some custodian strings run every token together with no delimiter at
   // all (e.g. "SSEPWAYSNJP" -- Senior Section Engineer, Permanent Way,
-  // [sub-division] New Jalpaiguri, with no spaces/dashes/slashes
-  // anywhere), so the city code can only be found as the tail of the
-  // whole string rather than as its own split token above. Checked
-  // longest-code-first so a shorter code already in the table never wins
-  // over a more specific longer one that's also a valid suffix match.
+  // [sub-division] New Jalpaiguri, with no spaces/dashes/slashes anywhere),
+  // so the city code can only be found as the tail of the whole string
+  // rather than as its own split token above. Deliberately CITY_CODES
+  // only here, not the full STATION_CODES dataset: checking arbitrary
+  // substrings of a run-together string against ~8,000 codes turned out
+  // to find real-but-unrelated stations inside ordinary words often
+  // enough to be a real problem (e.g. "...SCRAP YARD" -- no place
+  // reference in it at all -- matched "ARD", which really is Amarda
+  // Road's code) -- CITY_CODES is small and hand-verified, so it doesn't
+  // have that problem, at the cost of not catching a code this way unless
+  // it's already one we know about.
   const joined = raw.toUpperCase().replace(/[\s\-/]+/g, '');
-  const codesByLength = Object.keys(CITY_CODES).sort((a, b) => b.length - a.length);
-  for (const code of codesByLength) {
+  const cityCodesByLength = Object.keys(CITY_CODES).sort((a, b) => b.length - a.length);
+  for (const code of cityCodesByLength) {
     if (joined.endsWith(code)) {
       const city = CITY_CODES[code];
-      return CITY_STATES[city] ? `${city}, ${CITY_STATES[city]}` : city;
+      return formatCityState([city, CITY_STATES[city] || '']);
     }
   }
   return '';
