@@ -136,10 +136,12 @@ export function nearestPopularCity(lat, lon) {
   return best;
 }
 
-// Fixed reference point for the "distance from Raipur" the Location
-// column's Google Maps link shows (via real driving directions, not the
-// haversineKm approximation above).
-const RAIPUR = { lat: 21.2514, lon: 81.6296 };
+// Fixed reference point (Hirapur, a locality in northern Raipur) for the
+// Google Maps link's directions origin and the Location column's "~N km
+// from Raipur" hint. Approximate (~21.27, 81.58) -- no authoritative
+// source gave an exact pin for this specific locality, only that it sits
+// a few km northwest of central Raipur, consistent with this figure.
+const RAIPUR = { lat: 21.27, lon: 81.58 };
 
 // A Google Maps *directions* link (Raipur -> this place) rather than a
 // plain marker -- Maps itself then shows the real route and driving
@@ -152,6 +154,15 @@ export function mapsUrl({ lat, lon, text }) {
     return `https://www.google.com/maps/dir/?api=1&origin=${RAIPUR.lat},${RAIPUR.lon}&destination=${lat},${lon}`;
   }
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${text}, India`)}`;
+}
+
+// Straight-line km from Raipur (Hirapur) -- shown alongside the "nearest
+// popular city" hint, same haversine approximation as that (the Maps link
+// itself gives the real driving distance on click). null when the place's
+// coordinates aren't known.
+export function distanceFromRaipurKm(lat, lon) {
+  if (lat == null || lon == null) return null;
+  return haversineKm(RAIPUR.lat, RAIPUR.lon, lat, lon);
 }
 
 // Common Indian Railways department/role abbreviations as seen in the

@@ -10,7 +10,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { supabase } from './supabaseClient.js';
 import * as DB from './dataClient.js';
-import { describeLocation, describeRailway, decipherCustodian, custodianCityState, resolvePlace, nearestPopularCity, mapsUrl, CITY_CODES } from './codes.js';
+import { describeLocation, describeRailway, decipherCustodian, custodianCityState, resolvePlace, nearestPopularCity, mapsUrl, distanceFromRaipurKm, CITY_CODES } from './codes.js';
 import { daysToAuction, formatDaysTo } from './dates.js';
 import './App.css';
 
@@ -73,6 +73,14 @@ const SALE_ORDER_STATUS_COLOR = { draft: C.sub, confirmed: C.blue, dispatched: C
 function parseNum(v) {
   const n = parseFloat(v);
   return Number.isFinite(n) ? n : null;
+}
+
+// IREPS's own qty_unit field spells out "58/Metric Tonne" verbatim --
+// shorten the unit to "MT" for display everywhere it's shown. A display
+// transform rather than a scraper change, since this is just about how
+// already-scraped data (including everything scraped so far) reads.
+function formatQtyUnit(qty) {
+  return (qty || '').replace(/Metric Tonne/gi, 'MT');
 }
 
 // Shared click handler for every multi-select filter-tab row (Source,
@@ -181,6 +189,10 @@ function matchingKeywordsFor(row, keywordList) {
 function LocationLink({ text, lat, lon }) {
   if (!text) return null;
   const near = lat != null ? nearestPopularCity(lat, lon) : null;
+  const raipurKm = distanceFromRaipurKm(lat, lon);
+  const hints = [];
+  if (near && near.km >= 3) hints.push(`near ${near.name} (~${Math.round(near.km)} km)`);
+  if (raipurKm != null) hints.push(`~${Math.round(raipurKm)} km from Raipur`);
   return (
     <>
       <a href={mapsUrl({ lat, lon, text })} target="_blank" rel="noopener noreferrer"
@@ -188,8 +200,8 @@ function LocationLink({ text, lat, lon }) {
         style={{ color: C.blue, textDecoration: 'none' }}>
         {text}
       </a>
-      {near && near.km >= 3 && (
-        <div style={{ fontSize: 10, color: C.sub, marginTop: 1 }}>near {near.name} (~{Math.round(near.km)} km)</div>
+      {hints.length > 0 && (
+        <div style={{ fontSize: 10, color: C.sub, marginTop: 1 }}>{hints.join(' · ')}</div>
       )}
     </>
   );
@@ -232,7 +244,7 @@ function buildDetailRows(row) {
   if (row.railway) rows.push(['Railway / Depot', `${row.railway} / ${row.depot}`]);
   rows.push(['Location', custodianLocation(row)]);
   if (row.category) rows.push(['Category', row.category]);
-  if (row.qty_unit) rows.push(['Qty / Unit', row.qty_unit]);
+  if (row.qty_unit) rows.push(['Qty / Unit', formatQtyUnit(row.qty_unit)]);
   if (row.min_incr) rows.push(['Min Increment', row.min_incr]);
   rows.push(['Next Auction', row.next_auction || '-']);
   return rows;
@@ -378,7 +390,7 @@ const LOT_PRINT_COLUMNS = [
   { header: 'Depot', get: r => r.depot },
   { header: 'Location', get: r => r.location || describeLocation(r.railway, r.depot) },
   { header: 'Lot No', get: r => r.lot_no },
-  { header: 'Qty/Unit', get: r => r.qty_unit },
+  { header: 'Qty/Unit', get: r => formatQtyUnit(r.qty_unit) },
   { header: 'Category', get: r => r.category },
   { header: 'Min Incr', get: r => r.min_incr },
   { header: 'Material Descr.', get: r => r.material_descr },
@@ -1329,6 +1341,11 @@ export default function App() {
   const [err, setErr] = useState('');
   const [keywords, setKeywords] = useState([]);
   const [keywordMatches, setKeywordMatches] = useState([]);
+  const [skippedLotNos, setSkippedLotNos] = useState(new Set());
+  // Dashboard "Upcoming matching your keywords" location filter -- a Set
+  // of selected `location` strings (empty = all), persisted per-browser so
+  // it's still set next time you open the app.
+  const [dashboardLocationFilters, setDashboardLocationFilters] = useState(loadDashboardLocationFilters);
   const [newKeyword, setNewKeyword] = useState('');
   const [showInlineKeywordAdd, setShowInlineKeywordAdd] = useState(false);
   const [draggedKeywordId, setDraggedKeywordId] = useState(null);
@@ -1393,9 +1410,27 @@ export default function App() {
   const upcomingKeywordMatches = useMemo(() => {
     return keywordMatches
       .map(r => ({ ...r, _daysTo: daysToAuction(r.next_auction) }))
-      .filter(r => r._daysTo !== null && r._daysTo >= 0 && r._daysTo <= 7)
+      .filter(r => r._daysTo !== null && r._daysTo >= 0 && r._daysTo <= 7 && !skippedLotNos.has(r.lot_no))
       .sort((a, b) => a._daysTo - b._daysTo);
-  }, [keywordMatches]);
+  }, [keywordMatches, skippedLotNos]);
+
+  // Distinct `location` values within upcomingKeywordMatches, by count, for
+  // the Dashboard's location filter chips -- same resolved text the
+  // Location column itself shows, so a chip always matches what's visibly
+  // in the list.
+  const upcomingLocations = useMemo(() => {
+    const counts = {};
+    for (const row of upcomingKeywordMatches) {
+      if (!row.location) continue;
+      counts[row.location] = (counts[row.location] || 0) + 1;
+    }
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 25);
+  }, [upcomingKeywordMatches]);
+
+  const visibleUpcomingKeywordMatches = useMemo(
+    () => dashboardLocationFilters.size ? upcomingKeywordMatches.filter(r => dashboardLocationFilters.has(r.location)) : upcomingKeywordMatches,
+    [upcomingKeywordMatches, dashboardLocationFilters]
+  );
 
   // Keyword Watch: for each saved keyword, how many matches it has in each
   // source -- computed client-side over the already-fetched (OR'd-together)
@@ -1607,6 +1642,14 @@ export default function App() {
     }
   }, []);
 
+  const loadSkippedLots = useCallback(async () => {
+    try {
+      setSkippedLotNos(await DB.fetchSkippedLotNos());
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  }, []);
+
   const loadExternalLots = useCallback(async () => {
     try {
       const rows = await DB.fetchExternalLots();
@@ -1651,6 +1694,7 @@ export default function App() {
     if (session) {
       loadBookmarks();
       loadKeywords();
+      loadSkippedLots();
       loadExternalLots();
       loadAwardedLots();
       loadLiftedMaterial();
@@ -1658,7 +1702,7 @@ export default function App() {
       DB.fetchLatestScan().then(setLatestScan).catch(() => {});
       DB.fetchLatestScans().then(setLatestScans).catch(() => {});
     }
-  }, [sessionUserId, loadBookmarks, loadKeywords, loadExternalLots, loadAwardedLots, loadLiftedMaterial, loadSaleOrders]);
+  }, [sessionUserId, loadBookmarks, loadKeywords, loadSkippedLots, loadExternalLots, loadAwardedLots, loadLiftedMaterial, loadSaleOrders]);
 
   // Lots tab: (re)load whenever the user signs in or actually changes a
   // filter -- loadLots's own useCallback deps are the real primitive
@@ -1802,6 +1846,31 @@ export default function App() {
     }
   };
 
+  // Dismiss a lot from the Dashboard's "Upcoming matching your keywords"
+  // list -- updates local state immediately (so it disappears without
+  // waiting on a round trip) and persists in the background; reverts on
+  // error so the UI doesn't silently diverge from what's actually saved.
+  const skipLot = async (lotNo) => {
+    setSkippedLotNos(prev => new Set(prev).add(lotNo));
+    try {
+      await DB.skipLot(lotNo);
+    } catch (e) {
+      setErr(e.message || String(e));
+      await loadSkippedLots();
+    }
+  };
+
+  const unskipAllLots = async () => {
+    const prev = skippedLotNos;
+    setSkippedLotNos(new Set());
+    try {
+      await DB.unskipAllLots();
+    } catch (e) {
+      setErr(e.message || String(e));
+      setSkippedLotNos(prev);
+    }
+  };
+
   // Drag-and-drop reorder of the saved-keywords chip row: reorders local
   // state immediately (so the drag feels responsive) and persists the new
   // order in the background. Keyword Watch and the Lots tab's own keyword
@@ -1941,7 +2010,7 @@ export default function App() {
 
         <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>New lots matching your keywords</h2>
         <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>Found in the most recent scan — from your saved keywords on the Keyword Watch tab.</div>
-        <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
+        <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
             <thead><FullLotColumnsHeader /></thead>
             <tbody>
@@ -1952,19 +2021,57 @@ export default function App() {
             </tbody>
           </table>
         </div>
+        <div className="mobile-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', marginBottom: 26 }}>
+          {newKeywordMatches.map(row => (
+            <MobileLotCard key={row.lot_no} row={row} keywords={keywords} onDetails={() => setDetailLot(row)} />
+          ))}
+          {!newKeywordMatches.length && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>No new lots from the last scan match your saved keywords.</div>}
+        </div>
 
         <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>Upcoming (next 7 days) matching your keywords</h2>
-        <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>Keyword matches whose auction falls within the next 7 days, soonest first.</div>
-        <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
+        <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>
+          Keyword matches whose auction falls within the next 7 days, soonest first.
+          {skippedLotNos.size > 0 && <> · {skippedLotNos.size} skipped (<a href="#" onClick={e => { e.preventDefault(); unskipAllLots(); }}>unskip all</a>)</>}
+        </div>
+        {upcomingLocations.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: 11, color: C.sub, fontWeight: 600 }}>Location:</span>
+            <button onClick={() => { setDashboardLocationFilters(new Set()); saveDashboardLocationFilters(new Set()); }}
+              style={{
+                padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                border: `1px solid ${!dashboardLocationFilters.size ? C.blue : C.bdr}`,
+                background: !dashboardLocationFilters.size ? `${C.blue}1a` : '#fff', color: !dashboardLocationFilters.size ? C.blue : C.txt,
+              }}>
+              All ({upcomingKeywordMatches.length})
+            </button>
+            {upcomingLocations.map(([name, count]) => (
+              <button key={name} onClick={() => setDashboardLocationFilters(prev => { const next = new Set(prev); next.has(name) ? next.delete(name) : next.add(name); saveDashboardLocationFilters(next); return next; })}
+                style={{
+                  padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                  border: `1px solid ${dashboardLocationFilters.has(name) ? C.blue : C.bdr}`,
+                  background: dashboardLocationFilters.has(name) ? `${C.blue}1a` : '#fff', color: dashboardLocationFilters.has(name) ? C.blue : C.txt,
+                }}>
+                {name} ({count})
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
             <thead><FullLotColumnsHeader /></thead>
             <tbody>
-              {upcomingKeywordMatches.map(row => (
-                <FullLotRow key={row.lot_no} row={row} onDetails={() => setDetailLot(row)} keywords={keywords} />
+              {visibleUpcomingKeywordMatches.map(row => (
+                <FullLotRow key={row.lot_no} row={row} onDetails={() => setDetailLot(row)} keywords={keywords} onSkip={() => skipLot(row.lot_no)} />
               ))}
-              {!upcomingKeywordMatches.length && <tr><td colSpan={10} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>No keyword matches auctioning in the next 7 days.</td></tr>}
+              {!visibleUpcomingKeywordMatches.length && <tr><td colSpan={10} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>No keyword matches auctioning in the next 7 days.</td></tr>}
             </tbody>
           </table>
+        </div>
+        <div className="mobile-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', marginBottom: 26 }}>
+          {visibleUpcomingKeywordMatches.map(row => (
+            <MobileLotCard key={row.lot_no} row={row} keywords={keywords} onDetails={() => setDetailLot(row)} onSkip={() => skipLot(row.lot_no)} />
+          ))}
+          {!visibleUpcomingKeywordMatches.length && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>No keyword matches auctioning in the next 7 days.</div>}
         </div>
 
         <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>Upcoming auctions you're participating in</h2>
@@ -2367,7 +2474,7 @@ export default function App() {
                     </td>
                   )}
                   <td style={td} title={row.lot_no}>{row.lot_no}</td>
-                  {visibleCols.qty_unit && <td style={td}>{row.qty_unit}</td>}
+                  {visibleCols.qty_unit && <td style={td}>{formatQtyUnit(row.qty_unit)}</td>}
                   {visibleCols.category && <td style={td} title={row.category}>{row.category}</td>}
                   {visibleCols.material_descr && (
                     <td style={{ ...td, whiteSpace: 'normal' }}>
@@ -2386,8 +2493,7 @@ export default function App() {
                     </td>
                   )}
                   <td style={{ ...td, whiteSpace: 'normal' }}>
-                    <button onClick={() => setDetailLot(row)} style={smallBtn}>Details</button>{' '}
-                    <button onClick={() => downloadCataloguePdf(row)} style={smallBtn}>PDF</button>
+                    <button onClick={() => setDetailLot(row)} style={smallBtn}>Details</button>
                   </td>
                 </tr>
               ))}
@@ -2673,7 +2779,7 @@ function WatchlistRow({ row, selected, onToggleSelect, onRemove, onDetails, onEd
       <td style={td}>{row.depot}</td>
       <td style={td}>{row.lot_no}</td>
       <td style={{ ...td, whiteSpace: 'normal' }}><LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} /></td>
-      <td style={td}>{row.qty_unit}</td>
+      <td style={td}>{formatQtyUnit(row.qty_unit)}</td>
       <td style={td}>{row.category}</td>
       <td style={{ ...td, whiteSpace: 'normal', maxWidth: 240 }}>
         {row.material_descr}
@@ -2744,10 +2850,13 @@ function relistTooltip(row) {
 // itself bolded (so it doesn't get lost among plainer columns), a
 // color-coded "days to go" badge right under it, and -- when this lot has
 // ever been relisted -- a "↻ Nx" badge with the relist history on hover.
-function NextAuctionCell({ row }) {
+// The actual date/days-to-go/relist-badge content, shared by the table
+// cell version below and the mobile card layout (which isn't a <table> at
+// all, so it needs the content without a <td> wrapper).
+function NextAuctionInfo({ row }) {
   const days = daysToAuction(row.next_auction);
   return (
-    <td style={{ ...td, whiteSpace: 'normal' }}>
+    <>
       <div style={{ fontWeight: 700 }}>{row.next_auction || '-'}</div>
       <div style={{ display: 'flex', gap: 5, alignItems: 'center', marginTop: 2, flexWrap: 'wrap' }}>
         {days !== null && (
@@ -2762,6 +2871,14 @@ function NextAuctionCell({ row }) {
           </span>
         )}
       </div>
+    </>
+  );
+}
+
+function NextAuctionCell({ row }) {
+  return (
+    <td style={{ ...td, whiteSpace: 'normal' }}>
+      <NextAuctionInfo row={row} />
     </td>
   );
 }
@@ -2784,7 +2901,7 @@ function FullLotColumnsHeader() {
   );
 }
 
-function FullLotRow({ row, onDetails, keywords }) {
+function FullLotRow({ row, onDetails, keywords, onSkip }) {
   return (
     <tr style={{ borderTop: `1px solid ${C.bdr}` }}>
       <td style={td}><SourceBadge source={row.source} /></td>
@@ -2792,15 +2909,49 @@ function FullLotRow({ row, onDetails, keywords }) {
       <td style={td}>{row.depot}</td>
       <td style={{ ...td, whiteSpace: 'normal' }}><LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} /></td>
       <td style={td} title={row.lot_no}>{row.lot_no}</td>
-      <td style={td}>{row.qty_unit}</td>
+      <td style={td}>{formatQtyUnit(row.qty_unit)}</td>
       <td style={td} title={row.category}>{row.category}</td>
       <td style={{ ...td, whiteSpace: 'normal' }}>
         {row.material_descr}
         <KeywordMatchChips row={row} keywords={keywords} />
       </td>
       <NextAuctionCell row={row} />
-      <td style={{ ...td, whiteSpace: 'normal' }}><button onClick={onDetails} style={smallBtn}>Details</button></td>
+      <td style={{ ...td, whiteSpace: 'normal' }}>
+        <button onClick={onDetails} style={smallBtn}>Details</button>
+        {onSkip && <>{' '}<button onClick={onSkip} style={smallBtn} title="Not interested -- remove from this list">Skip</button></>}
+      </td>
     </tr>
+  );
+}
+
+// Phone-width-only compact alternative to FullLotRow/FullLotColumnsHeader,
+// for the Dashboard's keyword-match lists ("New lots"/"Upcoming") -- shown
+// via the .mobile-only/.desktop-only CSS classes (App.css), not a JS
+// viewport check, consistent with how the rest of the app's mobile layout
+// works. Deliberately just the 4 things asked for (matching keyword, qty,
+// location, auction date) rather than the full column set -- material
+// description itself is implied by which keyword(s) matched, not repeated
+// here, and Source/Railway/Depot/Lot No/Category/Tag are left out
+// entirely for a genuinely concise view on a small screen. `onSkip` is
+// optional -- only the "Upcoming" list has a reason to dismiss a row.
+function MobileLotCard({ row, keywords, onDetails, onSkip }) {
+  return (
+    <div style={{ padding: '10px 12px', borderTop: `1px solid ${C.bdr}` }}>
+      <KeywordMatchChips row={row} keywords={keywords} />
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginTop: 4 }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600 }}>{formatQtyUnit(row.qty_unit) || '-'}</span>
+        <span style={{ fontSize: 12.5, textAlign: 'right' }}>
+          <LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} />
+        </span>
+      </div>
+      <div style={{ fontSize: 12.5, marginTop: 4 }}>
+        <NextAuctionInfo row={row} />
+      </div>
+      <div style={{ marginTop: 6, display: 'flex', gap: 6 }}>
+        <button onClick={onDetails} style={smallBtn}>Details</button>
+        {onSkip && <button onClick={onSkip} style={smallBtn}>Skip</button>}
+      </div>
+    </div>
   );
 }
 
@@ -2867,6 +3018,15 @@ function loadVisibleCols() {
 const NAV_COLLAPSED_STORAGE_KEY = 'auctionTracker.navCollapsed';
 function loadNavCollapsed() {
   try { return localStorage.getItem(NAV_COLLAPSED_STORAGE_KEY) === '1'; } catch { return false; }
+}
+
+// ── Dashboard "Upcoming" location filter (per-browser, via localStorage) ─
+const DASHBOARD_LOCATION_FILTERS_KEY = 'auctionTracker.dashboardLocationFilters';
+function loadDashboardLocationFilters() {
+  try { return new Set(JSON.parse(localStorage.getItem(DASHBOARD_LOCATION_FILTERS_KEY) || '[]')); } catch { return new Set(); }
+}
+function saveDashboardLocationFilters(set) {
+  try { localStorage.setItem(DASHBOARD_LOCATION_FILTERS_KEY, JSON.stringify([...set])); } catch { /* ignore */ }
 }
 
 function ColumnPicker({ visible, onChange, columns = LOT_COLUMNS }) {

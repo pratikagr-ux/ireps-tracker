@@ -262,6 +262,36 @@ export async function updateBookmark(lotNo, fields) {
   if (error) throw error;
 }
 
+// ── Skipped lots (per signed-in user, RLS-scoped) ───────────────────────
+// Lets the Dashboard's "Upcoming matching your keywords" list shrink over
+// time -- a lot dismissed here just doesn't show there again.
+export async function fetchSkippedLotNos() {
+  const { data, error } = await supabase.from('skipped_lots').select('lot_no');
+  if (error) throw error;
+  return new Set((data || []).map(r => r.lot_no));
+}
+
+export async function skipLot(lotNo) {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const userId = sessionData?.session?.user?.id;
+  if (!userId) throw new Error('Not signed in');
+  const { error } = await supabase.from('skipped_lots').insert({ user_id: userId, lot_no: lotNo });
+  if (error) throw error;
+}
+
+export async function unskipLot(lotNo) {
+  const { error } = await supabase.from('skipped_lots').delete().eq('lot_no', lotNo);
+  if (error) throw error;
+}
+
+export async function unskipAllLots() {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const userId = sessionData?.session?.user?.id;
+  if (!userId) throw new Error('Not signed in');
+  const { error } = await supabase.from('skipped_lots').delete().eq('user_id', userId);
+  if (error) throw error;
+}
+
 // ── Keywords (per signed-in user, RLS-scoped) ───────────────────────────
 export async function fetchKeywords() {
   const { data, error } = await supabase.from('keywords').select('*').order('sort_order', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true });

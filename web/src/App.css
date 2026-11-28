@@ -1,3 +1,15 @@
+/* Desktop/mobile alternates for a few spots that render a genuinely
+   different layout rather than just resizing (e.g. the Dashboard's
+   "Upcoming matching your keywords" list: a table on desktop, compact
+   cards on phone) -- both are always in the DOM, CSS just picks one,
+   consistent with how the rest of the app's mobile layout works (no JS
+   viewport check). */
+.mobile-only { display: none; }
+@media (max-width: 760px) {
+  .desktop-only { display: none !important; }
+  .mobile-only { display: block; }
+}
+
 /* Indeterminate loading bar -- a visible "something is happening" cue for
    any fetch that might take a moment (the Lots tab's Refresh in
    particular), rather than just a button label flicking between two

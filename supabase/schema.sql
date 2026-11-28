@@ -305,3 +305,23 @@ alter table scans add column if not exists source text;
 -- fetchKeywords() orders by this, falling back to created_at for ties/
 -- nulls (new keywords/legacy rows before this column existed).
 alter table keywords add column if not exists sort_order int;
+
+-- Phase 15: skipped_lots -- lets a signed-in user dismiss a lot from the
+-- Dashboard's "Upcoming matching your keywords" list (not interested in
+-- it), so that list gets shorter over time instead of re-showing
+-- everything every visit. Scoped to the user via RLS, same pattern as
+-- bookmarks/keywords; no FK to lots (a skip of a lot that later expires
+-- and gets re-scraped under the same lot_no should stay skipped).
+create table if not exists skipped_lots (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  lot_no text not null,
+  skipped_at timestamptz not null default now(),
+  primary key (user_id, lot_no)
+);
+
+alter table skipped_lots enable row level security;
+
+create policy "users manage their own skips"
+  on skipped_lots for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
