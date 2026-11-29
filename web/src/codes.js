@@ -407,12 +407,26 @@ export function codesMatchingPlaceName(term) {
 // Older rail sections are classed in lbs/yard instead of kg/metre (e.g.
 // "90 LBS", pre-dating the 52kg/60kg metric standards) -- Indian Railways'
 // own shorthand for that is "90R" (not "90kg", which would misstate the
-// unit), so it gets its own suffix rather than reusing the kg one.
+// unit), so it gets its own suffix rather than reusing the kg one. Scoped
+// to text that actually mentions a rail: a sleeper's own lbs weight (e.g.
+// "ST Sleeper (171 LBs)") isn't a rail section at all, and "171R" isn't a
+// real classification -- the "NNR" shorthand only exists for rails.
 function weightClass(text) {
   const kg = text.match(/\b(\d{2,3}(?:\/\d{2,3})?)\s*-?\s*kg\b/i);
   if (kg) return `${kg[1]}kg`;
-  const lbs = text.match(/\b(\d{2,3})\s*-?\s*lbs?\b/i);
-  if (lbs) return `${lbs[1]}R`;
+  if (/\brails?\b/i.test(text)) {
+    const lbs = text.match(/\b(\d{2,3})\s*-?\s*lbs?\b/i);
+    if (lbs) return `${lbs[1]}R`;
+  }
+  return '';
+}
+
+// A sleeper lot is either ST (Steel Trough) or PSC (Pre-stressed Concrete)
+// -- the two actually-distinct sleeper types IREPS auctions, worth showing
+// instead of the bare generic "Sleeper" PRODUCT_PATTERNS matches on its own.
+function sleeperQualifier(text) {
+  if (/\bpsc\b/i.test(text)) return 'PSC';
+  if (/\bst\b/i.test(text)) return 'ST';
   return '';
 }
 
@@ -459,11 +473,12 @@ function baseProductLabel(text) {
 }
 
 // A short, few-word, one-line summary of what a lot actually is, e.g.
-// "60kg Rail 1 Mtr+" or "60kg Cut Rail below 1 Mtr" -- baseProductLabel's
-// plain noun (Rail/Sleeper/Crossing/...) prefixed with its weight class and
-// "Cut" (when the pieces are explicitly cut, vs. the default of material
-// released whole) and suffixed with its length qualifier, whenever those
-// are actually present in the text -- so a card can show what it is at a
+// "60kg Rail 1 Mtr+", "60kg Cut Rail below 1 Mtr" or "ST Sleeper" --
+// baseProductLabel's plain noun (Rail/Sleeper/Crossing/...) prefixed with
+// its weight class, "Cut" (when the pieces are explicitly cut, vs. the
+// default of material released whole) or sleeper type (ST/PSC), and
+// suffixed with its length qualifier, whenever those are actually present
+// in the text -- so a card can show what it is at a
 // glance without opening Details, not just a single generic word.
 export function identifyProduct(materialDescr, category) {
   const text = `${materialDescr || ''} ${category || ''}`;
@@ -473,6 +488,7 @@ export function identifyProduct(materialDescr, category) {
   const weight = weightClass(text);
   const length = lengthQualifier(materialDescr, text);
   const cut = /\brail\b/i.test(product) && /\bcut\b/i.test(text) ? 'Cut ' : '';
-  const parts = [weight, cut.trim(), product, length].filter(Boolean);
+  const sleeperType = /\bsleeper\b/i.test(product) ? sleeperQualifier(text) : '';
+  const parts = [weight, cut.trim(), sleeperType, product, length].filter(Boolean);
   return parts.join(' ');
 }

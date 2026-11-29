@@ -306,16 +306,34 @@ function changeTooltip(row) {
 
 // own wording, so we show it as-is plus our own Next Auction date (which
 // isn't a catalogue field). Otherwise fall back to our own scan summary.
+//
+// Either way, the "what/how much/where/when" fields that actually matter
+// at a glance -- Material Description, Qty, Custodian (decoded to a place
+// rather than IREPS's bare code) and Railway Unit, plus the auction date --
+// are pulled to the top, ahead of the full raw catalogue dump (GST/HSN/
+// allocation codes etc.) or short fallback list below them.
 function buildDetailRows(row) {
   const entries = Object.entries(row.detail || {});
-  if (entries.length) return [...entries, ['Next Auction', row.next_auction || '-']];
+  if (entries.length) {
+    const detail = row.detail;
+    const top = [];
+    if (detail['Material Description']) top.push(['Material Description', detail['Material Description']]);
+    if (row.qty_unit) top.push(['Qty', formatQtyUnit(row.qty_unit)]);
+    if (detail.Custodian) top.push(['Custodian', custodianLocation(row)]);
+    const railwayUnit = detail['Railway Unit/Depot'] || (row.railway ? `${row.railway} / ${row.depot}` : '');
+    if (railwayUnit) top.push(['Railway Unit', railwayUnit]);
+    top.push(['Auction Date', row.next_auction || '-']);
+    const promoted = new Set(['Material Description', 'Custodian', 'Railway Unit/Depot']);
+    return [...top, ...entries.filter(([k]) => !promoted.has(k))];
+  }
   const rows = [];
-  if (row.railway) rows.push(['Railway / Depot', `${row.railway} / ${row.depot}`]);
-  rows.push(['Location', custodianLocation(row)]);
+  rows.push(['Material Description', row.material_descr || '-']);
+  if (row.qty_unit) rows.push(['Qty', formatQtyUnit(row.qty_unit)]);
+  rows.push(['Custodian', custodianLocation(row)]);
+  if (row.railway) rows.push(['Railway Unit', `${row.railway} / ${row.depot}`]);
   if (row.category) rows.push(['Category', row.category]);
-  if (row.qty_unit) rows.push(['Qty / Unit', formatQtyUnit(row.qty_unit)]);
   if (row.min_incr) rows.push(['Min Increment', row.min_incr]);
-  rows.push(['Next Auction', row.next_auction || '-']);
+  rows.push(['Auction Date', row.next_auction || '-']);
   return rows;
 }
 
