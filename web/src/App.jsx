@@ -53,14 +53,26 @@ function whatsappShareUrl(row) {
   return `https://wa.me/?text=${encodeURIComponent(shareMessage(row))}`;
 }
 
-// A plain link (not a <button>) so a long-press/right-click still offers
-// "copy link", and so it opens WhatsApp's own share flow directly rather
-// than going through window.open (blocked by some mobile browsers'
-// popup-blockers when not a direct user-gesture anchor click).
+// A plain link (not a <button>) so a long-press/right-click/middle-click
+// still offers "copy link" / "open in new tab" via the native href -- but
+// a left click is handled manually rather than left to target="_blank":
+// that silently does nothing when this page is running as an iOS "Add to
+// Home Screen" app (no browser chrome, so no new tab to open one into),
+// and can also get eaten by a mobile browser's popup blocker. window.open
+// still gets tried first (keeps this app's own state intact in a normal
+// browser tab, same as before), but when it fails -- returns null/undefined
+// rather than a real window -- this falls back to navigating the current
+// tab to the WhatsApp link instead of the click silently doing nothing.
 function ShareWhatsAppLink({ row, style }) {
+  const url = whatsappShareUrl(row);
+  const onClick = (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!win) window.location.href = url;
+  };
   return (
-    <a href={whatsappShareUrl(row)} target="_blank" rel="noopener noreferrer"
-      onClick={e => e.stopPropagation()} title="Share on WhatsApp"
+    <a href={url} onClick={onClick} title="Share on WhatsApp"
       style={{ ...smallBtn, textDecoration: 'none', display: 'inline-block', color: '#25D366', borderColor: '#25D366', ...style }}>
       WhatsApp
     </a>
