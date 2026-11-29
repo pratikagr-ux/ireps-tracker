@@ -34,6 +34,39 @@ function sourceLink(row) {
   return { url: IREPS_LOT_URL(row.lot_id), label: 'View on IREPS' };
 }
 
+// The WhatsApp share text for a lot -- item/qty/location/auction date plus
+// its catalogue link (sourceLink, same one "View on IREPS/Matex/MSTC"
+// uses), so whoever receives it can open the real listing straight away.
+function shareMessage(row) {
+  const link = sourceLink(row);
+  const lines = [
+    identifyProduct(row.material_descr, row.category) || row.material_descr || `Lot ${row.lot_no}`,
+    `Qty: ${formatQtyUnit(row.qty_unit) || '-'}`,
+    `Location: ${row.location || describeLocation(row.railway, row.depot) || '-'}`,
+    `Auction: ${row.next_auction || '-'}`,
+    `${link.label}: ${link.url}`,
+  ];
+  return lines.join('\n');
+}
+
+function whatsappShareUrl(row) {
+  return `https://wa.me/?text=${encodeURIComponent(shareMessage(row))}`;
+}
+
+// A plain link (not a <button>) so a long-press/right-click still offers
+// "copy link", and so it opens WhatsApp's own share flow directly rather
+// than going through window.open (blocked by some mobile browsers'
+// popup-blockers when not a direct user-gesture anchor click).
+function ShareWhatsAppLink({ row, style }) {
+  return (
+    <a href={whatsappShareUrl(row)} target="_blank" rel="noopener noreferrer"
+      onClick={e => e.stopPropagation()} title="Share on WhatsApp"
+      style={{ ...smallBtn, textDecoration: 'none', display: 'inline-block', color: '#25D366', borderColor: '#25D366', ...style }}>
+      WhatsApp
+    </a>
+  );
+}
+
 const C = {
   bg: '#f7f8fa', surf: '#fff', bdr: '#e5e7eb', bdrSoft: '#eef0f3', txt: '#18181b', sub: '#6b7280',
   blue: '#2563eb', green: '#16a34a', red: '#dc2626', amber: '#d97706',
@@ -506,6 +539,7 @@ function LotDetailModal({ row, onClose }) {
           </a>
           <button onClick={() => printLotDetail(fullRow)} style={smallBtn}>Print</button>
           <button onClick={() => downloadCataloguePdf(fullRow)} style={smallBtn}>Download PDF</button>
+          <ShareWhatsAppLink row={fullRow} />
         </div>
       </div>
     </div>
@@ -2535,7 +2569,8 @@ export default function App() {
                     </td>
                   )}
                   <td style={{ ...td, whiteSpace: 'normal' }}>
-                    <button onClick={() => setDetailLot(row)} style={smallBtn}>Details</button>
+                    <button onClick={() => setDetailLot(row)} style={smallBtn}>Details</button>{' '}
+                    <ShareWhatsAppLink row={row} />
                   </td>
                 </tr>
               ))}
@@ -2903,6 +2938,7 @@ function WatchlistRow({ row, selected, onToggleSelect, onRemove, onDetails, onEd
       <td style={td}>
         <button onClick={onEdit} style={smallBtn}>Edit</button>{' '}
         <button onClick={onDetails} style={smallBtn}>Details</button>{' '}
+        <ShareWhatsAppLink row={row} />{' '}
         {row.watch_status === 'won' && <>
           <button onClick={onAward} style={{ ...smallBtn, color: C.green, borderColor: C.green }}>Mark Awarded</button>{' '}
         </>}
@@ -3027,7 +3063,8 @@ function FullLotRow({ row, onDetails, keywords, onSkip }) {
       </td>
       <NextAuctionCell row={row} />
       <td style={{ ...td, whiteSpace: 'normal' }}>
-        <button onClick={onDetails} style={smallBtn}>Details</button>
+        <button onClick={onDetails} style={smallBtn}>Details</button>{' '}
+        <ShareWhatsAppLink row={row} />
         {onSkip && <>{' '}<button onClick={onSkip} style={smallBtn} title="Not interested -- remove from this list">Skip</button></>}
       </td>
     </tr>
@@ -3092,8 +3129,9 @@ function MobileLotCard({ row, keywords, onDetails, onSkip }) {
       <MobileCardTop row={row} keywords={keywords} />
       <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <NextAuctionInfo row={row} />
-        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+        <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <button onClick={onDetails} style={smallBtn}>Details</button>
+          <ShareWhatsAppLink row={row} />
           {onSkip && <button onClick={onSkip} style={smallBtn}>Skip</button>}
         </div>
       </div>
@@ -3111,7 +3149,10 @@ function MobileLotsCard({ row, keywords, selected, onToggleSelect, bookmarked, o
         selected={selected} onToggleSelect={onToggleSelect} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} />
       <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <NextAuctionInfo row={row} />
-        <button onClick={onDetails} style={smallBtn}>Details</button>
+        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+          <button onClick={onDetails} style={smallBtn}>Details</button>
+          <ShareWhatsAppLink row={row} />
+        </div>
       </div>
     </div>
   );
@@ -3137,6 +3178,7 @@ function MobileWatchlistCard({ row, keywords, selected, onToggleSelect, onRemove
       <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <button onClick={onEdit} style={smallBtn}>Edit</button>
         <button onClick={onDetails} style={smallBtn}>Details</button>
+        <ShareWhatsAppLink row={row} />
         {row.watch_status === 'won' && <button onClick={onAward} style={{ ...smallBtn, color: C.green, borderColor: C.green }}>Mark Awarded</button>}
         <button onClick={onRemove} style={{ ...smallBtn, color: C.red }}>Remove</button>
       </div>
