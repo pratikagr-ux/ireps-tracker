@@ -397,13 +397,74 @@ export function codesMatchingPlaceName(term) {
   return [...codes].slice(0, 40);
 }
 
-export function identifyProduct(materialDescr, category) {
-  const text = `${materialDescr || ''} ${category || ''}`;
-  if (!text.trim()) return '';
+// Rail/sleeper/crossing weight class -- "60 kG", "52Kg", "52/60 kg" all turn
+// up verbatim in these descriptions (the permanent-way rail section, which
+// also doubles as the matching sleeper/crossing's class) -- e.g. "60kg".
+// 2-3 digits only: real weight classes are in that range (52/60/90), while
+// a bulk quantity-in-kg mentioned inline runs much higher and lives in its
+// own qty_unit column anyway, not usually repeated in material_descr.
+function weightClass(text) {
+  const m = text.match(/\b(\d{2,3}(?:\/\d{2,3})?)\s*-?\s*kg\b/i);
+  return m ? `${m[1]}kg` : '';
+}
+
+// "1 MTR Long and Above" / "above 1 mtr" / "1 mtr & above" -> "1 Mtr+";
+// "below/less than/under/up to 1 mtr" -> "below 1 Mtr". This is the actual
+// distinction that matters for rail/sleeper scrap pricing and handling (a
+// below-1m piece is handled completely differently from a 1m+ length), so
+// it's worth surfacing even though it means parsing the specific phrasing
+// rather than just lifting out a keyword.
+// `text` is material_descr+category combined (same as everything else in
+// this file), but the truncation fallback below must be checked against
+// material_descr ALONE -- category text trails after it in `text`, so an
+// end-of-string anchor against the combined string would never actually
+// land at IREPS's real truncation point.
+function lengthQualifier(materialDescr, text) {
+  const trimmed = text.trim();
+  let m = trimmed.match(/\b0*(\d+(?:\.\d+)?)\s*mtr\w*\s*(?:long\s*)?(?:and\s*above|&\s*above|and\s*more|or\s*more)\b/i);
+  if (m) return `${m[1]} Mtr+`;
+  m = trimmed.match(/\babove\s*0*(\d+(?:\.\d+)?)\s*mtr/i);
+  if (m) return `${m[1]} Mtr+`;
+  m = trimmed.match(/\b(?:below|less\s*than|under|up\s*to|upto)\s*0*(\d+(?:\.\d+)?)\s*mtr/i);
+  if (m) return `below ${m[1]} Mtr`;
+  // IREPS's own list page truncates material_descr at a fixed length
+  // (~50 chars), which regularly cuts the string right after "below/above
+  // N" and before "mtr" ever appears (e.g. "...Rail Cut Pieces below 01").
+  // A bare below/above + number at the very end of material_descr itself
+  // is reliably that truncation, not some other unit, in this
+  // permanent-way context -- so it still counts even without "mtr" literally.
+  const descrOnly = (materialDescr || '').trim();
+  m = descrOnly.match(/\b(?:below|less\s*than|under|up\s*to|upto)\s*0*(\d+(?:\.\d+)?)$/i);
+  if (m) return `below ${m[1]} Mtr`;
+  m = descrOnly.match(/\babove\s*0*(\d+(?:\.\d+)?)$/i);
+  if (m) return `${m[1]} Mtr+`;
+  return '';
+}
+
+function baseProductLabel(text) {
   const product = PRODUCT_PATTERNS.find(([re]) => re.test(text))?.[1] || '';
   const qualifier = SCRAP_QUALIFIERS.find(([re]) => re.test(text))?.[1] || '';
   if (product) return qualifier ? `${qualifier} ${product}` : product;
   if (qualifier) return `${qualifier} Scrap`;
   if (/\bscrap\b/i.test(text)) return 'Scrap';
-  return category || '';
+  return '';
+}
+
+// A short, few-word, one-line summary of what a lot actually is, e.g.
+// "60kg Rail 1 Mtr+" or "60kg Cut Rail below 1 Mtr" -- baseProductLabel's
+// plain noun (Rail/Sleeper/Crossing/...) prefixed with its weight class and
+// "Cut" (when the pieces are explicitly cut, vs. the default of material
+// released whole) and suffixed with its length qualifier, whenever those
+// are actually present in the text -- so a card can show what it is at a
+// glance without opening Details, not just a single generic word.
+export function identifyProduct(materialDescr, category) {
+  const text = `${materialDescr || ''} ${category || ''}`;
+  if (!text.trim()) return '';
+  const product = baseProductLabel(text);
+  if (!product) return category || '';
+  const weight = weightClass(text);
+  const length = lengthQualifier(materialDescr, text);
+  const cut = /\brail\b/i.test(product) && /\bcut\b/i.test(text) ? 'Cut ' : '';
+  const parts = [weight, cut.trim(), product, length].filter(Boolean);
+  return parts.join(' ');
 }

@@ -3104,22 +3104,27 @@ function MobileCardTop({ row, keywords, tag, bookmarked, onToggleBookmark, selec
   const product = identifyProduct(row.material_descr, row.category);
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-        {onToggleSelect && <input type="checkbox" checked={!!selected} onChange={onToggleSelect} />}
-        {onToggleBookmark && (
-          <button onClick={onToggleBookmark} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, padding: 0, color: bookmarked ? C.amber : C.bdr }}>★</button>
-        )}
-        <SourceBadge source={row.source} />
-        {tag && (
-          <span title={tag === 'updated' ? changeTooltip(row) : undefined}>
-            <Badge text={tag} color={TAG_COLOR[tag] || C.sub} />
-          </span>
-        )}
+      {/* Left group (checkbox/star/source/tag) paired against qty on the
+          right -- product now gets its own full-width line below instead of
+          squeezed onto this row, since identifyProduct's summary (weight
+          class + cut/length qualifiers, e.g. "60kg Cut Rail below 1 Mtr")
+          runs longer than the single-word label it used to be. */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {onToggleSelect && <input type="checkbox" checked={!!selected} onChange={onToggleSelect} />}
+          {onToggleBookmark && (
+            <button onClick={onToggleBookmark} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, padding: 0, color: bookmarked ? C.amber : C.bdr }}>★</button>
+          )}
+          <SourceBadge source={row.source} />
+          {tag && (
+            <span title={tag === 'updated' ? changeTooltip(row) : undefined}>
+              <Badge text={tag} color={TAG_COLOR[tag] || C.sub} />
+            </span>
+          )}
+        </div>
+        <span style={{ fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{formatQtyUnit(row.qty_unit) || '-'}</span>
       </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-        <span style={{ fontSize: 13.5, fontWeight: 700 }}>{product || 'Lot'}</span>
-        <span style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>{formatQtyUnit(row.qty_unit) || '-'}</span>
-      </div>
+      <div style={{ fontSize: 13.5, fontWeight: 700, marginTop: 4 }}>{product || 'Lot'}</div>
       <KeywordMatchChips row={row} keywords={keywords} />
       <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}` }}>
         <LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} />
