@@ -1,6 +1,7 @@
 // Thin wrapper over supabase-js for the queries App.jsx needs. Keeping this
 // separate from App.jsx mirrors Upkaran ERP's db.js/App.jsx split.
 import { supabase } from './supabaseClient.js';
+import { codesMatchingPlaceName } from './codes.js';
 
 export function hasBackend() {
   return !!supabase;
@@ -60,6 +61,40 @@ function keywordsOrExpr(keywords) {
   return keywords.map(keywordExpr).filter(Boolean).join(',');
 }
 
+// Builds the PostgREST or() expression for one free-text search term: the
+// plain substring match across the columns the search box has always
+// covered (lot_no/material_descr/railway/depot), PLUS the catalogue
+// detail's own Custodian/Location/State text (already selected via
+// LOT_LIST_COLUMNS' detail->> aliases below, just not previously
+// searched), PLUS -- since a typed place name (e.g. "Ratnagiri") usually
+// isn't literally present anywhere (depot/custodian carry only the short
+// CODE, "RN"; the human-readable name is resolved from it client-side) --
+// every depot/custodian/railway CODE whose own station/city/zone name
+// matches the term (codesMatchingPlaceName, codes.js), so a location
+// search actually finds what the Location column shows, not just what the
+// raw scraped fields spell out. The code match uses `imatch` (case-
+// insensitive regex) with \m/\M word-boundary anchors rather than a plain
+// substring ilike -- a short code like "RN" (Ratnagiri) is also a
+// substring of plenty of unrelated words ("EASTERN", "WESTERN", ...), and
+// depot/custodian/railway values are reliably delimited by spaces/dashes/
+// slashes around each real token, so a word-boundary match finds the code
+// as its own token without those false positives.
+function searchTermExpr(term) {
+  const esc = (s) => s.replace(/[%,()]/g, '');
+  const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const t = esc(term);
+  const parts = [
+    `lot_no.ilike.%${t}%`, `material_descr.ilike.%${t}%`,
+    `railway.ilike.%${t}%`, `depot.ilike.%${t}%`,
+    `detail->>Custodian.ilike.%${t}%`, `detail->>Location.ilike.%${t}%`, `detail->>State.ilike.%${t}%`,
+  ];
+  for (const code of codesMatchingPlaceName(term)) {
+    const pat = `\\m${reEscape(esc(code))}\\M`;
+    parts.push(`railway.imatch.${pat}`, `depot.imatch.${pat}`, `detail->>Custodian.imatch.${pat}`);
+  }
+  return parts.join(',');
+}
+
 // ── Lots ─────────────────────────────────────────────────────────────────
 // Everything a list view (the Lots table, FullLotRow, WatchlistRow, etc.)
 // actually reads -- deliberately NOT the full `detail` jsonb, which is the
@@ -87,7 +122,6 @@ export async function fetchLots({ search = '', category = '', changeTag = '', st
   if (category) q = q.eq('category', category);
   if (changeTag) q = q.eq('change_tag', changeTag);
   if (sources.length) q = q.in('source', sources);
-  const esc = (s) => s.replace(/[%,]/g, '');
   // The keyword-tab selection and the free-text search box are independent
   // and combine with AND (e.g. search "sambalpur" + keyword tab "60kg" ->
   // rows that mention Sambalpur AND match the 60kg keyword) -- each is its
@@ -101,7 +135,7 @@ export async function fetchLots({ search = '', category = '', changeTag = '', st
   if (search.trim()) {
     const terms = search.split(',').map(t => t.trim()).filter(Boolean);
     for (const term of terms) {
-      q = q.or(`lot_no.ilike.%${esc(term)}%,material_descr.ilike.%${esc(term)}%,railway.ilike.%${esc(term)}%,depot.ilike.%${esc(term)}%`);
+      q = q.or(searchTermExpr(term));
     }
   }
   const { data, error } = await q;
@@ -116,7 +150,6 @@ export async function fetchLots({ search = '', category = '', changeTag = '', st
 // Three cheap HEAD (count-only, no rows) requests rather than one grouped
 // query, mirroring fetchKeywordSourceCount's existing pattern.
 export async function fetchSourceCounts({ search = '', category = '', changeTag = '', status = 'active', anyKeywords = [] } = {}) {
-  const esc = (s) => s.replace(/[%,]/g, '');
   const sources = ['IREPS', 'Matex', 'MSTC'];
   const counts = {};
   await Promise.all(sources.map(async (src) => {
@@ -128,7 +161,7 @@ export async function fetchSourceCounts({ search = '', category = '', changeTag 
     if (anyKeywords.length) q = q.or(keywordsOrExpr(anyKeywords));
     if (search.trim()) {
       const terms = search.split(',').map(t => t.trim()).filter(Boolean);
-      for (const term of terms) q = q.or(`lot_no.ilike.%${esc(term)}%,material_descr.ilike.%${esc(term)}%,railway.ilike.%${esc(term)}%,depot.ilike.%${esc(term)}%`);
+      for (const term of terms) q = q.or(searchTermExpr(term));
     }
     const { count, error } = await q;
     if (!error) counts[src] = count || 0;
@@ -145,7 +178,6 @@ export async function fetchSourceCounts({ search = '', category = '', changeTag 
 // two can differ by a small amount; not worth a second full-table date-aware
 // query just to keep a label in sync with a list that's already correct.
 export async function fetchStatusCounts({ search = '', category = '', changeTag = '', sources = [], anyKeywords = [] } = {}) {
-  const esc = (s) => s.replace(/[%,]/g, '');
   const statuses = ['active', 'expired'];
   const counts = {};
   await Promise.all(statuses.map(async (st) => {
@@ -157,7 +189,7 @@ export async function fetchStatusCounts({ search = '', category = '', changeTag 
     if (anyKeywords.length) q = q.or(keywordsOrExpr(anyKeywords));
     if (search.trim()) {
       const terms = search.split(',').map(t => t.trim()).filter(Boolean);
-      for (const term of terms) q = q.or(`lot_no.ilike.%${esc(term)}%,material_descr.ilike.%${esc(term)}%,railway.ilike.%${esc(term)}%,depot.ilike.%${esc(term)}%`);
+      for (const term of terms) q = q.or(searchTermExpr(term));
     }
     const { count, error } = await q;
     if (!error) counts[st] = count || 0;

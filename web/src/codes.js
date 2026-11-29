@@ -355,6 +355,36 @@ const SCRAP_QUALIFIERS = [
   [/\bm\.?s\.?\b/i, 'MS'],
 ];
 
+// The search box's free-text terms are matched as literal substrings
+// against the raw scraped columns (lot_no/material_descr/railway/depot/
+// custodian/...), but a place name typed there (e.g. "Ratnagiri") often
+// isn't literally present anywhere -- depot/custodian usually only carry
+// the short CODE ("RN"), and the Location column's human-readable name is
+// resolved from it client-side (resolvePlace, above). This reverses that:
+// given a typed term, returns every CODE (CITY_CODES/STATION_CODES/
+// RAILWAY_LOCATIONS key) whose own name/state/zone text contains it, so
+// the search query can ALSO match the code itself in depot/custodian/
+// railway. Capped and length-gated since a short or very common term
+// (e.g. a state name) can otherwise match hundreds/thousands of stations,
+// turning the query into an unreasonably large OR list for no real benefit
+// (the plain free-text match already covers an exact code the user types).
+export function codesMatchingPlaceName(term) {
+  const needle = (term || '').trim().toLowerCase();
+  if (needle.length < 3) return [];
+  const codes = new Set();
+  for (const [code, city] of Object.entries(CITY_CODES)) {
+    if (city.toLowerCase().includes(needle)) codes.add(code);
+  }
+  for (const [code, [fullName, location]] of Object.entries(RAILWAY_LOCATIONS)) {
+    if (fullName.toLowerCase().includes(needle) || location.toLowerCase().includes(needle)) codes.add(code);
+  }
+  for (const [code, [name, state]] of Object.entries(STATION_CODES)) {
+    if ((name && name.toLowerCase().includes(needle)) || (state && state.toLowerCase().includes(needle))) codes.add(code);
+    if (codes.size > 40) break;
+  }
+  return [...codes].slice(0, 40);
+}
+
 export function identifyProduct(materialDescr, category) {
   const text = `${materialDescr || ''} ${category || ''}`;
   if (!text.trim()) return '';
