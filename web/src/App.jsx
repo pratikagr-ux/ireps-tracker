@@ -1724,7 +1724,16 @@ export default function App() {
   const loadBookmarks = useCallback(async () => {
     try {
       const rows = await DB.fetchBookmarks();
-      setBookmarks(rows.map(withLocation));
+      // Soonest auction first, same ordering convention as the Dashboard's
+      // "upcoming" lists -- a lot with no parseable auction date sorts to
+      // the end rather than dropping out or sorting first.
+      const sorted = rows.map(withLocation).sort((a, b) => {
+        const da = daysToAuction(a.next_auction), db = daysToAuction(b.next_auction);
+        if (da === null) return db === null ? 0 : 1;
+        if (db === null) return -1;
+        return da - db;
+      });
+      setBookmarks(sorted);
     } catch (e) {
       setErr(e.message || String(e));
     }
