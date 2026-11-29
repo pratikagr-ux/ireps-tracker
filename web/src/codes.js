@@ -182,6 +182,18 @@ export const CUSTODIAN_ABBREVIATIONS = {
   'SD': 'Stores Depot', 'GSD': 'General Stores Depot', 'WHS': 'Warehouse',
   'ELEC': 'Electrical', 'MECH': 'Mechanical', 'SIG': 'Signal', 'TELE': 'Telecom',
   'ENGG': 'Engineering', 'OPTG': 'Operating', 'COMML': 'Commercial',
+  // 'SALE' (as in "Sale Depot"/"Sale Stores" -- standard IREPS stores
+  // terminology, extremely common in custodian/depot strings) is ALSO the
+  // real STATION_CODES code for Salar, West Bengal -- an unrelated place
+  // that has nothing to do with wherever the depot actually is. Without
+  // this entry, resolvePlace (which scans tokens from the end and stops at
+  // the first recognized code) picked "SALE" as if it were the place code,
+  // wrongly showing "Salar, West Bengal" for any depot/custodian
+  // containing "Sale" (e.g. "RAIPUR-DIV-SALE-STORES"), no matter what the
+  // real depot was -- the same class of problem NON_PLACE_WORDS exists
+  // for, just not yet covered there since this one actually IS a
+  // recognized department/role word, not an ordinary English word.
+  'SALE': 'Sale',
 };
 
 // Best-effort decipher of an IREPS lot's "Custodian" field (e.g.
