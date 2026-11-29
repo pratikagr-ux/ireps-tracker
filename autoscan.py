@@ -315,7 +315,13 @@ def fetch_lots_needing_detail(base_url: str, headers: dict) -> list[dict]:
     bookmarked ones, without re-fetching detail for lots that haven't
     changed. Scoped to source='IREPS' -- other sources (e.g. Matex) set
     their own `detail` directly when scraped and must never be sent
-    through ireps.gov.in's per-lot detail fetch."""
+    through ireps.gov.in's per-lot detail fetch.
+
+    Also includes `detail.eq.{}` -- a lot whose detail fetch came back
+    empty in some earlier run (push_lot_detail below used to write `{}` on
+    any failed/empty parse, which made that lot look "already handled" and
+    permanently skipped it from then on) still needs a retry, not to be
+    silently stuck with no Custodian/Location forever."""
     resp = call_with_retry(
         requests.get,
         f"{base_url}/rest/v1/lots",
@@ -324,7 +330,7 @@ def fetch_lots_needing_detail(base_url: str, headers: dict) -> list[dict]:
             "select": "lot_no,lot_id",
             "status": "eq.active",
             "source": "eq.IREPS",
-            "or": "(detail.is.null,change_tag.in.(new,updated))",
+            "or": "(detail.is.null,detail.eq.{},change_tag.in.(new,updated))",
             "limit": "5000",
         },
         timeout=60,
@@ -357,6 +363,17 @@ def push_lot_detail(base_url: str, headers: dict, max_detail: int | None) -> Non
             detail = ireps_core.parse_lot_detail(html)
         except Exception as exc:  # noqa: BLE001
             print(f"  [{i}/{len(targets)}] lot {b['lot_no']}: FAILED ({exc})", file=sys.stderr)
+            continue
+        if not detail:
+            # A real lot detail page always has several labelled fields --
+            # an empty parse means the page wasn't the real thing (site
+            # down/blocked, a redirect to an error/login page, ...), not
+            # that this lot genuinely has no detail. Writing `{}` here once
+            # corrupted the Location column for hundreds of lots (a
+            # Custodian-derived place turning into the generic railway-zone
+            # fallback) and, since `detail` was no longer null, permanently
+            # hid those lots from ever being retried.
+            print(f"  [{i}/{len(targets)}] lot {b['lot_no']}: FAILED (empty parse, leaving existing detail alone)", file=sys.stderr)
             continue
         resp = call_with_retry(
             requests.patch,
