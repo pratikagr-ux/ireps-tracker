@@ -1489,21 +1489,25 @@ export default function App() {
       .sort((a, b) => a._daysTo - b._daysTo);
   }, [keywordMatches, skippedLotNos]);
 
-  // Distinct `location` values within upcomingKeywordMatches, by count, for
-  // the Dashboard's location filter chips -- same resolved text the
-  // Location column itself shows, so a chip always matches what's visibly
-  // in the list.
+  // Distinct divisionOf() values within upcomingKeywordMatches, by count,
+  // for the Dashboard's filter chips -- the same IREPS railway zone/MSTC
+  // city/Matex organizing-company grouping the Lots tab's Division layer
+  // uses (divisionOf, below), rather than the free-text Location column --
+  // a plain location name is too granular/inconsistent to chip-filter by
+  // (e.g. every individual depot address), where the railway or organizing
+  // company is the level you actually think in.
   const upcomingLocations = useMemo(() => {
     const counts = {};
     for (const row of upcomingKeywordMatches) {
-      if (!row.location) continue;
-      counts[row.location] = (counts[row.location] || 0) + 1;
+      const d = divisionOf(row);
+      if (!d) continue;
+      counts[d] = (counts[d] || 0) + 1;
     }
     return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 25);
   }, [upcomingKeywordMatches]);
 
   const visibleUpcomingKeywordMatches = useMemo(
-    () => dashboardLocationFilters.size ? upcomingKeywordMatches.filter(r => dashboardLocationFilters.has(r.location)) : upcomingKeywordMatches,
+    () => dashboardLocationFilters.size ? upcomingKeywordMatches.filter(r => dashboardLocationFilters.has(divisionOf(r))) : upcomingKeywordMatches,
     [upcomingKeywordMatches, dashboardLocationFilters]
   );
 
@@ -2090,24 +2094,24 @@ export default function App() {
           })}
         </div>
 
-        <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>New lots matching your keywords</h2>
-        <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>Found in the most recent scan — from your saved keywords on the Keyword Watch tab.</div>
-        <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
-            <thead><FullLotColumnsHeader /></thead>
-            <tbody>
-              {newKeywordMatches.map(row => (
-                <FullLotRow key={row.lot_no} row={row} onDetails={() => setDetailLot(row)} keywords={keywords} />
-              ))}
-              {!newKeywordMatches.length && <tr><td colSpan={10} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>No new lots from the last scan match your saved keywords.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-        <div className="mobile-only" style={{ marginBottom: 26 }}>
-          {newKeywordMatches.map(row => (
-            <MobileLotCard key={row.lot_no} row={row} keywords={keywords} onDetails={() => setDetailLot(row)} />
-          ))}
-          {!newKeywordMatches.length && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>No new lots from the last scan match your saved keywords.</div>}
+        {/* Desktop only -- on mobile the Dashboard shows just the
+            time-boxed "Upcoming (next 7 days)" section below, since this
+            one isn't date-limited and tends to bury genuinely-upcoming
+            auctions under older/further-out noise on a small screen. */}
+        <div className="desktop-only">
+          <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>New lots matching your keywords</h2>
+          <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>Found in the most recent scan — from your saved keywords on the Keyword Watch tab.</div>
+          <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
+              <thead><FullLotColumnsHeader /></thead>
+              <tbody>
+                {newKeywordMatches.map(row => (
+                  <FullLotRow key={row.lot_no} row={row} onDetails={() => setDetailLot(row)} keywords={keywords} />
+                ))}
+                {!newKeywordMatches.length && <tr><td colSpan={10} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>No new lots from the last scan match your saved keywords.</td></tr>}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>Upcoming (next 7 days) matching your keywords</h2>
@@ -2124,7 +2128,7 @@ export default function App() {
                   border: `1px solid ${dashboardLocationFilters.size ? C.blue : C.bdr}`,
                   background: dashboardLocationFilters.size ? `${C.blue}1a` : '#fff', color: dashboardLocationFilters.size ? C.blue : C.txt,
                 }}>
-                {showDashboardLocationFilter ? '▾' : '▸'} Filter by location{dashboardLocationFilters.size ? ` (${dashboardLocationFilters.size})` : ''}
+                {showDashboardLocationFilter ? '▾' : '▸'} Filter by division/org{dashboardLocationFilters.size ? ` (${dashboardLocationFilters.size})` : ''}
               </button>
               {!showDashboardLocationFilter && dashboardLocationFilters.size > 0 && (
                 <span style={{ fontSize: 11.5, color: C.sub }}>
@@ -2174,54 +2178,60 @@ export default function App() {
           {!visibleUpcomingKeywordMatches.length && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>No keyword matches auctioning in the next 7 days.</div>}
         </div>
 
-        <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>Upcoming auctions you're participating in</h2>
-        <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>Watchlist / external lots marked "participating", soonest first.</div>
-        <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
-            <thead>
-              <tr style={{ background: '#fafafa', textAlign: 'left' }}>
-                <th style={{ ...th, width: '8%' }}>Source</th><th style={{ ...th, width: '14%' }}>Lot No</th><th style={th}>Material Descr.</th>
-                <th style={{ ...th, width: '15%' }}>Auction</th><th style={{ ...th, width: '12%' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {upcomingParticipating.map(item => {
-                const relistCount = item.kind === 'bookmark' ? item.row.relist_count : 0;
-                return (
-                  <tr key={item.key} style={{ borderTop: `1px solid ${C.bdr}` }}>
-                    <td style={td}><SourceBadge source={item.source} /></td>
-                    <td style={td} title={item.lot_no}>{item.lot_no}</td>
-                    <td style={{ ...td, whiteSpace: 'normal' }}>
-                      {item.material_descr}
-                      <KeywordMatchChips row={{ material_descr: item.material_descr, category: item.row.category }} keywords={keywords} />
-                    </td>
-                    <td style={{ ...td, whiteSpace: 'normal' }}>
-                      <div style={{ fontWeight: 700 }}>{item.when}</div>
-                      <div style={{ display: 'flex', gap: 5, alignItems: 'center', marginTop: 2, flexWrap: 'wrap' }}>
-                        {item.days !== null && (
-                          <span style={{ fontSize: 10.5, fontWeight: 700, color: dayBadgeColor(item.days) }}>{formatDaysTo(item.days)}</span>
-                        )}
-                        {relistCount > 0 && (
-                          <span title={relistTooltip(item.row)} style={{
-                            fontSize: 10, fontWeight: 700, color: C.amber, background: `${C.amber}1a`,
-                            borderRadius: 999, padding: '1px 5px', cursor: 'help',
-                          }}>
-                            ↻ {relistCount}×
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td style={{ ...td, whiteSpace: 'normal' }}>
-                      {item.kind === 'bookmark'
-                        ? <button onClick={() => setDetailLot(item.row)} style={smallBtn}>Details</button>
-                        : <button onClick={() => setEditExternalLot(item.row)} style={smallBtn}>Edit</button>}
-                    </td>
-                  </tr>
-                );
-              })}
-              {!upcomingParticipating.length && <tr><td colSpan={5} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>Nothing marked "participating" yet.</td></tr>}
-            </tbody>
-          </table>
+        {/* Desktop only -- these are your own watchlist picks, not keyword
+            matches, so they're kept off the mobile Dashboard to leave just
+            the keyword-matching upcoming list there; still reachable from
+            Watchlist/External Auctions either way. */}
+        <div className="desktop-only">
+          <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>Upcoming auctions you're participating in</h2>
+          <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>Watchlist / external lots marked "participating", soonest first.</div>
+          <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
+              <thead>
+                <tr style={{ background: '#fafafa', textAlign: 'left' }}>
+                  <th style={{ ...th, width: '8%' }}>Source</th><th style={{ ...th, width: '14%' }}>Lot No</th><th style={th}>Material Descr.</th>
+                  <th style={{ ...th, width: '15%' }}>Auction</th><th style={{ ...th, width: '12%' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {upcomingParticipating.map(item => {
+                  const relistCount = item.kind === 'bookmark' ? item.row.relist_count : 0;
+                  return (
+                    <tr key={item.key} style={{ borderTop: `1px solid ${C.bdr}` }}>
+                      <td style={td}><SourceBadge source={item.source} /></td>
+                      <td style={td} title={item.lot_no}>{item.lot_no}</td>
+                      <td style={{ ...td, whiteSpace: 'normal' }}>
+                        {item.material_descr}
+                        <KeywordMatchChips row={{ material_descr: item.material_descr, category: item.row.category }} keywords={keywords} />
+                      </td>
+                      <td style={{ ...td, whiteSpace: 'normal' }}>
+                        <div style={{ fontWeight: 700 }}>{item.when}</div>
+                        <div style={{ display: 'flex', gap: 5, alignItems: 'center', marginTop: 2, flexWrap: 'wrap' }}>
+                          {item.days !== null && (
+                            <span style={{ fontSize: 10.5, fontWeight: 700, color: dayBadgeColor(item.days) }}>{formatDaysTo(item.days)}</span>
+                          )}
+                          {relistCount > 0 && (
+                            <span title={relistTooltip(item.row)} style={{
+                              fontSize: 10, fontWeight: 700, color: C.amber, background: `${C.amber}1a`,
+                              borderRadius: 999, padding: '1px 5px', cursor: 'help',
+                            }}>
+                              ↻ {relistCount}×
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ ...td, whiteSpace: 'normal' }}>
+                        {item.kind === 'bookmark'
+                          ? <button onClick={() => setDetailLot(item.row)} style={smallBtn}>Details</button>
+                          : <button onClick={() => setEditExternalLot(item.row)} style={smallBtn}>Edit</button>}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!upcomingParticipating.length && <tr><td colSpan={5} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>Nothing marked "participating" yet.</td></tr>}
+              </tbody>
+            </table>
+          </div>
         </div>
       </>)}
 
