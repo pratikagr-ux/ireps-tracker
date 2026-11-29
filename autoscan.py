@@ -208,6 +208,7 @@ def mark_expired(base_url: str, headers: dict, lot_nos: list[str]) -> None:
 def run_scan(base_url: str, headers: dict, rail_unit: str, depot_id: str, max_pages, delay: float, allow_expire: bool = True) -> dict:
     existing = fetch_existing_lots(base_url, headers)
     print(f"  fetched {len(existing)} existing lot(s) from Supabase for diffing", file=sys.stderr)
+    prev_active = sum(1 for row in existing.values() if row["status"] == "active")
     now_iso = datetime.now(timezone.utc).isoformat()
     seen_lot_nos: set[str] = set()
     tally: dict[str, int] = {}
@@ -224,6 +225,20 @@ def run_scan(base_url: str, headers: dict, rail_unit: str, depot_id: str, max_pa
             f"  page {progress.page_no} (~of {progress.est_total_pages}): "
             f"{progress.rows_seen} of {progress.total_results} lots scanned",
             file=sys.stderr,
+        )
+    # A real, working full scan essentially never comes back with zero lots
+    # -- IREPS always has *something* active. Zero here means the scrape
+    # itself failed (site down, blocked, its HTML changed under parse_rows,
+    # a transient network error swallowed somewhere upstream, ...), not that
+    # every previously-active lot genuinely expired in the same run. Treating
+    # that as ground truth wiped out all 1320 active IREPS lots the one time
+    # this happened (2026-11-29) -- so a zero-row result on an otherwise
+    # unrestricted scan aborts loudly instead of marking anything expired.
+    if allow_expire and prev_active and not seen_lot_nos:
+        raise RuntimeError(
+            f"scan saw 0 lots but {prev_active} were previously active -- "
+            "treating this as a failed scrape, not a mass expiry. Aborting "
+            "without marking anything expired or pushing a scan summary."
         )
     expired_now = [
         lot_no for lot_no, row in existing.items()
