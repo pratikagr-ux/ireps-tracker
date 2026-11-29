@@ -403,9 +403,17 @@ export function codesMatchingPlaceName(term) {
 // 2-3 digits only: real weight classes are in that range (52/60/90), while
 // a bulk quantity-in-kg mentioned inline runs much higher and lives in its
 // own qty_unit column anyway, not usually repeated in material_descr.
+//
+// Older rail sections are classed in lbs/yard instead of kg/metre (e.g.
+// "90 LBS", pre-dating the 52kg/60kg metric standards) -- Indian Railways'
+// own shorthand for that is "90R" (not "90kg", which would misstate the
+// unit), so it gets its own suffix rather than reusing the kg one.
 function weightClass(text) {
-  const m = text.match(/\b(\d{2,3}(?:\/\d{2,3})?)\s*-?\s*kg\b/i);
-  return m ? `${m[1]}kg` : '';
+  const kg = text.match(/\b(\d{2,3}(?:\/\d{2,3})?)\s*-?\s*kg\b/i);
+  if (kg) return `${kg[1]}kg`;
+  const lbs = text.match(/\b(\d{2,3})\s*-?\s*lbs?\b/i);
+  if (lbs) return `${lbs[1]}R`;
+  return '';
 }
 
 // "1 MTR Long and Above" / "above 1 mtr" / "1 mtr & above" -> "1 Mtr+";

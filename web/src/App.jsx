@@ -2162,18 +2162,20 @@ export default function App() {
         )}
         <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
-            <thead><FullLotColumnsHeader /></thead>
+            <thead><FullLotColumnsHeader withBookmark /></thead>
             <tbody>
               {visibleUpcomingKeywordMatches.map(row => (
-                <FullLotRow key={row.lot_no} row={row} onDetails={() => setDetailLot(row)} keywords={keywords} onSkip={() => skipLot(row.lot_no)} />
+                <FullLotRow key={row.lot_no} row={row} onDetails={() => setDetailLot(row)} keywords={keywords} onSkip={() => skipLot(row.lot_no)}
+                  bookmarked={bookmarkedSet.has(row.lot_no)} onToggleBookmark={() => toggleBookmark(row.lot_no)} />
               ))}
-              {!visibleUpcomingKeywordMatches.length && <tr><td colSpan={10} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>No keyword matches auctioning in the next 7 days.</td></tr>}
+              {!visibleUpcomingKeywordMatches.length && <tr><td colSpan={11} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>No keyword matches auctioning in the next 7 days.</td></tr>}
             </tbody>
           </table>
         </div>
         <div className="mobile-only" style={{ marginBottom: 26 }}>
           {visibleUpcomingKeywordMatches.map(row => (
-            <MobileLotCard key={row.lot_no} row={row} keywords={keywords} onDetails={() => setDetailLot(row)} onSkip={() => skipLot(row.lot_no)} />
+            <MobileLotCard key={row.lot_no} row={row} keywords={keywords} onDetails={() => setDetailLot(row)} onSkip={() => skipLot(row.lot_no)}
+              bookmarked={bookmarkedSet.has(row.lot_no)} onToggleBookmark={() => toggleBookmark(row.lot_no)} />
           ))}
           {!visibleUpcomingKeywordMatches.length && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>No keyword matches auctioning in the next 7 days.</div>}
         </div>
@@ -3073,9 +3075,10 @@ function NextAuctionCell({ row }) {
 // lists, Keyword Watch's own matches) -- keeps those in parity with Lots
 // without re-typing the same columns in each spot. Fixed-width + ellipsis
 // everywhere so none of these ever need a horizontal scrollbar either.
-function FullLotColumnsHeader() {
+function FullLotColumnsHeader({ withBookmark }) {
   return (
     <tr style={{ background: '#fafafa', textAlign: 'left' }}>
+      {withBookmark && <th style={{ ...th, width: '3%' }}></th>}
       <th style={{ ...th, width: '8%' }}>Source</th><th style={{ ...th, width: '8%' }}>Railway</th>
       <th style={{ ...th, width: '8%' }}>Depot</th><th style={{ ...th, width: '11%' }}>Location</th>
       <th style={{ ...th, width: '9%' }}>Lot No</th><th style={{ ...th, width: '5%' }}>Qty/Unit</th>
@@ -3086,9 +3089,14 @@ function FullLotColumnsHeader() {
   );
 }
 
-function FullLotRow({ row, onDetails, keywords, onSkip }) {
+function FullLotRow({ row, onDetails, keywords, onSkip, bookmarked, onToggleBookmark }) {
   return (
     <tr style={{ borderTop: `1px solid ${C.bdr}` }}>
+      {onToggleBookmark && (
+        <td style={td}>
+          <button onClick={onToggleBookmark} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, color: bookmarked ? C.amber : C.bdr }}>★</button>
+        </td>
+      )}
       <td style={td}><SourceBadge source={row.source} /></td>
       <td style={td}>{row.railway}</td>
       <td style={td}>{row.depot}</td>
@@ -3167,10 +3175,10 @@ function MobileCardTop({ row, keywords, tag, bookmarked, onToggleBookmark, selec
 // are left out entirely for a genuinely concise view on a small screen.
 // `onSkip` is optional -- only the "Upcoming" list has a reason to dismiss
 // a row.
-function MobileLotCard({ row, keywords, onDetails, onSkip }) {
+function MobileLotCard({ row, keywords, onDetails, onSkip, bookmarked, onToggleBookmark }) {
   return (
     <div style={mobileCardWrap}>
-      <MobileCardTop row={row} keywords={keywords} />
+      <MobileCardTop row={row} keywords={keywords} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} />
       <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <NextAuctionInfo row={row} />
         <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
