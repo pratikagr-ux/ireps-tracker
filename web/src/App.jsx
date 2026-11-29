@@ -283,7 +283,7 @@ function LoginScreen({ onSignedIn }) {
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', background: C.bg, padding: 16, boxSizing: 'border-box' }}>
       <form onSubmit={submit} style={{ width: 'min(340px, 100%)', background: C.surf, borderRadius: 12, border: `1px solid ${C.bdr}`, padding: 28, boxShadow: '0 4px 20px rgba(0,0,0,0.06)', boxSizing: 'border-box' }}>
         <div style={{ textAlign: 'center', marginBottom: 20 }}>
-          <img src="/logo.png" alt="" style={{ width: 56, height: 56, marginBottom: 8 }} />
+          <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" style={{ width: 56, height: 56, marginBottom: 8 }} />
           <div style={{ fontSize: 15, fontWeight: 700, color: C.txt }}>Auction Tracker</div>
           <div style={{ fontSize: 12, color: C.sub, marginTop: 4 }}>Sign in to see your bookmarks and rates</div>
         </div>
@@ -1923,7 +1923,7 @@ export default function App() {
       }}>
         <div>
           <div style={{ fontWeight: 700, fontSize: 17, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <img src="/logo.png" alt="" style={{ width: 24, height: 24 }} /> Auction Tracker
+            <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" style={{ width: 24, height: 24 }} /> Auction Tracker
           </div>
           <div style={{ fontSize: 11, color: C.sub, marginTop: 2 }}>
             {latestScan ? (
