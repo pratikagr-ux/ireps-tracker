@@ -185,6 +185,18 @@ function custodianLocationInfo(row) {
     if (place) return { text: place.text, lat: place.lat, lon: place.lon };
     return { text: decipherCustodian(custodian), lat: null, lon: null };
   }
+  // Matex's own "Location" field is only ever a state (e.g. "Rajasthan") --
+  // the exact facility (e.g. "RD Mine", "Dariba Smelter") is a separate
+  // field, detail.Plant, scraped from the per-lot breakdown (see
+  // matex_autoscan.py) but otherwise only visible on Matex's own site after
+  // "View on Matex" -> the org's auction -> the per-lot page. Lead with it
+  // when we have it instead of showing just the state.
+  if (row.source === 'Matex') {
+    const plant = detail.Plant ?? row.detail_plant;
+    const state = detail.Location ?? row.detail_location;
+    const text = plant && state ? `${plant}, ${state}` : (plant || state || '');
+    return { text, lat: null, lon: null };
+  }
   const loc = detail.Location ?? row.detail_location;
   const state = detail.State ?? row.detail_state;
   if (loc) return { text: state ? `${loc} (${state})` : loc, lat: null, lon: null };
@@ -2377,7 +2389,12 @@ export default function App() {
             {keywords.map(k => {
               const isActive = selectedKeywordTabs.has(k.keyword);
               const bySource = keywordSourceCounts[k.keyword] || {};
-              const total = Object.values(bySource).reduce((a, b) => a + b, 0);
+              // Scoped to whichever source(s) are picked in Layer 1 above --
+              // with "All sources" (sourceFilters empty) this sums every
+              // source, same as before; with e.g. Matex picked, it only
+              // counts Matex matches instead of the IREPS+Matex+MSTC total.
+              const total = (sourceFilters.size ? [...sourceFilters] : Object.keys(bySource))
+                .reduce((a, s) => a + (bySource[s] || 0), 0);
               return (
                 <button key={k.id} onClick={() => toggleInSet(setSelectedKeywordTabs, k.keyword)}
                   style={{
@@ -2417,13 +2434,13 @@ export default function App() {
           </div>
         )}
 
-        {/* Layer 3: Division -- railway zone (IREPS), city (MSTC), state
-            (Matex); multi-select. Only shown once at least one specific
-            Source is picked (mixing divisions across all three at once
-            isn't meaningful). */}
+        {/* Layer 3: Division -- railway zone (IREPS), city (MSTC), organizing
+            company (Matex); multi-select. Only shown once at least one
+            specific Source is picked (mixing divisions across all three at
+            once isn't meaningful). */}
         {sourceFilters.size > 0 && divisions.length > 0 && (() => {
           const soleSource = sourceFilters.size === 1 ? [...sourceFilters][0] : null;
-          const label = soleSource === 'MSTC' ? 'City:' : soleSource === 'Matex' ? 'State:' : 'Division:';
+          const label = soleSource === 'MSTC' ? 'City:' : soleSource === 'Matex' ? 'Org:' : 'Division:';
           return (
             <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <span style={{ fontSize: 11, color: C.sub, fontWeight: 600 }}>{label}</span>
@@ -3238,9 +3255,13 @@ function columnsForSources(sources) {
 // drill-down: for IREPS this is the railway zone (depot is the finer
 // Sub-Division layer below it); MSTC has no such two-level structure, so
 // its office code is deciphered to the full city name and used directly;
-// Matex only ever gives us a state.
+// Matex auctions are run by the various organizations tied up with Matex
+// (Hindustan Zinc, NTPC, etc, from detail.Company -- see
+// matex_autoscan.py's build_events_from_authenticated), so grouping by
+// that organization (rather than just the state it's in) is what actually
+// lets you pick "show me everything from HZL".
 function divisionOf(row) {
-  if (row.source === 'Matex') return row.location || '';
+  if (row.source === 'Matex') return row.detail?.Company ?? row.detail_company ?? '';
   if (row.source === 'MSTC') return CITY_CODES[row.depot] || row.depot || '';
   return row.railway || ''; // IREPS
 }
