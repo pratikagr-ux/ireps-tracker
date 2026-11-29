@@ -212,7 +212,9 @@ def run_scan(base_url: str, headers: dict, rail_unit: str, depot_id: str, max_pa
     now_iso = datetime.now(timezone.utc).isoformat()
     seen_lot_nos: set[str] = set()
     tally: dict[str, int] = {}
+    last_progress = None
     for progress in scan(rail_unit, depot_id, max_pages, delay):
+        last_progress = progress
         if progress.new_rows:
             payload = []
             for row in progress.new_rows:
@@ -227,18 +229,26 @@ def run_scan(base_url: str, headers: dict, rail_unit: str, depot_id: str, max_pa
             file=sys.stderr,
         )
     # A real, working full scan essentially never comes back with zero lots
-    # -- IREPS always has *something* active. Zero here means the scrape
-    # itself failed (site down, blocked, its HTML changed under parse_rows,
-    # a transient network error swallowed somewhere upstream, ...), not that
-    # every previously-active lot genuinely expired in the same run. Treating
-    # that as ground truth wiped out all 1320 active IREPS lots the one time
-    # this happened (2026-11-29) -- so a zero-row result on an otherwise
-    # unrestricted scan aborts loudly instead of marking anything expired.
-    if allow_expire and prev_active and not seen_lot_nos:
+    # -- IREPS always has *something* active -- and essentially never stops
+    # well short of the total IREPS's own page 1 reported. Either case means
+    # the scrape itself failed partway (site down/blocked/rate-limited, an
+    # empty/malformed page parse_rows couldn't read, a transient network
+    # error, ...), not that every unseen lot genuinely expired in this one
+    # run. Treating either as ground truth has actually happened twice on
+    # 2026-11-29: a dead-zero scan wiped out all 1320 active IREPS lots, and
+    # a scan that silently stopped at page 132 of an expected 314 (hit an
+    # anomalous empty page) wrongly expired the other 1806. A shortfall
+    # tolerance of max(5, 1%) allows for the ordinary drift of a live site
+    # changing during a 15-40 minute scan without masking a real failure.
+    seen_count = len(seen_lot_nos)
+    expected_total = last_progress.total_results if last_progress else 0
+    shortfall = expected_total - seen_count
+    tolerance = max(5, expected_total // 100)
+    if allow_expire and prev_active and (not seen_lot_nos or (expected_total and shortfall > tolerance)):
         raise RuntimeError(
-            f"scan saw 0 lots but {prev_active} were previously active -- "
-            "treating this as a failed scrape, not a mass expiry. Aborting "
-            "without marking anything expired or pushing a scan summary."
+            f"scan saw {seen_count} lot(s) (IREPS itself reported {expected_total} total) but "
+            f"{prev_active} were previously active -- treating this as a failed/incomplete scrape, "
+            "not a mass expiry. Aborting without marking anything expired or pushing a scan summary."
         )
     expired_now = [
         lot_no for lot_no, row in existing.items()
