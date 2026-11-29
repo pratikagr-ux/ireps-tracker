@@ -10,7 +10,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { supabase } from './supabaseClient.js';
 import * as DB from './dataClient.js';
-import { describeLocation, describeRailway, decipherCustodian, custodianCityState, resolvePlace, nearestPopularCity, mapsUrl, distanceFromRaipurKm, CITY_CODES } from './codes.js';
+import { describeLocation, describeRailway, decipherCustodian, custodianCityState, resolvePlace, nearestPopularCity, mapsUrl, distanceFromRaipurKm, CITY_CODES, identifyProduct } from './codes.js';
 import { daysToAuction, formatDaysTo } from './dates.js';
 import './App.css';
 
@@ -173,10 +173,22 @@ function withLocation(row) {
 // does server-side, replicated client-side so every table that lists lots
 // (not just the dedicated keyword-match views) can show which keyword(s)
 // are why a row might be of interest, right under its material description.
+// A multi-word keyword (e.g. "60kg rail") matches when every one of its
+// words appears *somewhere* in the text, not as one contiguous phrase --
+// IREPS's own wording order varies ("RAIL 52KG" vs "52KG RAIL"), so
+// requiring the exact phrase missed real matches. This also means a
+// one-word keyword like "60kg" still matches as broadly as before (it has
+// only one word to satisfy) -- if that's catching unwanted lots (e.g.
+// "60kg" alone also matching 60kg sleepers, not just 60kg rail), the fix is
+// to make the saved keyword itself more specific ("60kg rail"), not to
+// loosen this check further.
 function matchingKeywordsFor(row, keywordList) {
   if (!keywordList || !keywordList.length) return [];
   const text = `${row.material_descr || ''} ${row.category || ''}`.toLowerCase();
-  return keywordList.filter(k => text.includes(k.keyword.toLowerCase()));
+  return keywordList.filter(k => {
+    const words = k.keyword.toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length > 0 && words.every(w => text.includes(w));
+  });
 }
 
 // The Location column's content: the resolved place name as a link to
@@ -2957,21 +2969,23 @@ function FullLotRow({ row, onDetails, keywords, onSkip }) {
 // entirely for a genuinely concise view on a small screen. `onSkip` is
 // optional -- only the "Upcoming" list has a reason to dismiss a row.
 function MobileLotCard({ row, keywords, onDetails, onSkip }) {
+  const product = identifyProduct(row.material_descr, row.category);
   return (
     <div style={{ padding: '10px 12px', borderTop: `1px solid ${C.bdr}` }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+        <span style={{ fontSize: 13.5, fontWeight: 700 }}>{product || 'Lot'}</span>
+        <span style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>{formatQtyUnit(row.qty_unit) || '-'}</span>
+      </div>
       <KeywordMatchChips row={row} keywords={keywords} />
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginTop: 4 }}>
-        <span style={{ fontSize: 12.5, fontWeight: 600 }}>{formatQtyUnit(row.qty_unit) || '-'}</span>
-        <span style={{ fontSize: 12.5, textAlign: 'right' }}>
-          <LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} />
-        </span>
+      <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}` }}>
+        <LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} />
       </div>
-      <div style={{ fontSize: 12.5, marginTop: 4 }}>
+      <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <NextAuctionInfo row={row} />
-      </div>
-      <div style={{ marginTop: 6, display: 'flex', gap: 6 }}>
-        <button onClick={onDetails} style={smallBtn}>Details</button>
-        {onSkip && <button onClick={onSkip} style={smallBtn}>Skip</button>}
+        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+          <button onClick={onDetails} style={smallBtn}>Details</button>
+          {onSkip && <button onClick={onSkip} style={smallBtn}>Skip</button>}
+        </div>
       </div>
     </div>
   );

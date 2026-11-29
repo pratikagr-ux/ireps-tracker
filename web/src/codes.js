@@ -308,3 +308,60 @@ export function describeDepot(railway, depot) {
 export function describeLocation(railway, depot) {
   return `${describeRailway(railway)} / ${describeDepot(railway, depot)}`;
 }
+
+// A short, human product label scanned out of a lot's (often truncated,
+// ALL-CAPS, run-together) material_descr + category -- e.g. "GI Structure"
+// or "MS Sleeper" -- so a concise view (the mobile card) can say what a lot
+// actually is without showing the raw scraped text or opening Details.
+// Ordered most-specific-term-first since a description often mentions
+// several things at once (a sleeper lot's text may also say "bearing
+// plate"); the first pattern that matches wins.
+const PRODUCT_PATTERNS = [
+  [/\bcst-?9\b/i, 'CST-9 Plate'],
+  [/\bbearing plates?\b/i, 'Bearing Plate'],
+  [/\bfish plates?\b/i, 'Fish Plate'],
+  [/\bcrossings?\b/i, 'Crossing'],
+  [/\bsleepers?\b/i, 'Sleeper'],
+  [/\brails?\b/i, 'Rail'],
+  [/\bgirders?\b/i, 'Girder'],
+  [/\bwagons?\b/i, 'Wagon'],
+  [/\bcoach(es)?\b/i, 'Coach'],
+  [/\blocomotives?\b/i, 'Locomotive'],
+  [/\bsubmersible pumps?\b/i, 'Submersible Pump'],
+  [/\bpumps?\b/i, 'Pump'],
+  [/\b(?:generator|dg\s*set)s?\b/i, 'Generator/DG Set'],
+  [/\btransformers?\b/i, 'Transformer'],
+  [/\bbatter(?:y|ies)\b/i, 'Battery'],
+  [/\bcables?\b/i, 'Cable'],
+  [/\bliners?\b/i, 'Liner'],
+  [/\btubes?\b/i, 'Tube'],
+  [/\bpipes?\b/i, 'Pipe'],
+  [/\bstructures?\b/i, 'Structure'],
+  [/\bchannels?\b/i, 'Channel'],
+  [/\bangles?\b/i, 'Angle'],
+  [/\bchairs?\b/i, 'Chair'],
+  [/\bmachin(?:e|ery)\b/i, 'Machinery'],
+];
+
+// Material-grade qualifiers, checked separately and prefixed onto whatever
+// product term matched (e.g. "GI" + "Structure" -> "GI Structure"), or used
+// on their own ("MS Scrap") when no specific product term was found.
+const SCRAP_QUALIFIERS = [
+  [/\bcms\b/i, 'CMS'],
+  [/\bstain\s*less\s*steel\b/i, 'Stainless Steel'],
+  [/\bcast\s*iron\b/i, 'Cast Iron'],
+  [/\bg\.?i\.?\b/i, 'GI'],
+  [/\bferrous\b/i, 'Ferrous'],
+  [/\bm\.?s\.?\b/i, 'MS'],
+];
+
+export function identifyProduct(materialDescr, category) {
+  const text = `${materialDescr || ''} ${category || ''}`;
+  if (!text.trim()) return '';
+  const product = PRODUCT_PATTERNS.find(([re]) => re.test(text))?.[1] || '';
+  const qualifier = SCRAP_QUALIFIERS.find(([re]) => re.test(text))?.[1] || '';
+  if (product) return qualifier ? `${qualifier} ${product}` : product;
+  if (qualifier) return `${qualifier} Scrap`;
+  if (/\bscrap\b/i.test(text)) return 'Scrap';
+  return category || '';
+}

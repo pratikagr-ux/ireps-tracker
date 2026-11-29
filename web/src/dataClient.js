@@ -41,6 +41,25 @@ function excludeTestRailways(q) {
   return q.not('railway', 'in', FAKE_RAILWAYS);
 }
 
+// Builds the PostgREST or() expression for one saved keyword: every
+// space-separated word of it must appear *somewhere* in material_descr or
+// category -- not necessarily as one contiguous phrase, and not
+// necessarily both in the same column -- since IREPS's own wording order
+// varies ("RAIL 52KG" vs "52KG RAIL") and a word can land in either field.
+// A one-word keyword is just that word, same as before. Multiple keywords'
+// expressions are joined with a plain comma (PostgREST or-of-or), matching
+// a lot that satisfies any one of them.
+function keywordExpr(keyword) {
+  const esc = (s) => s.replace(/[%,()]/g, '');
+  const words = keyword.trim().split(/\s+/).map(esc).filter(Boolean);
+  if (!words.length) return null;
+  if (words.length === 1) return `material_descr.ilike.%${words[0]}%,category.ilike.%${words[0]}%`;
+  return `and(${words.map(w => `or(material_descr.ilike.%${w}%,category.ilike.%${w}%)`).join(',')})`;
+}
+function keywordsOrExpr(keywords) {
+  return keywords.map(keywordExpr).filter(Boolean).join(',');
+}
+
 // ── Lots ─────────────────────────────────────────────────────────────────
 // Everything a list view (the Lots table, FullLotRow, WatchlistRow, etc.)
 // actually reads -- deliberately NOT the full `detail` jsonb, which is the
@@ -77,7 +96,7 @@ export async function fetchLots({ search = '', category = '', changeTag = '', st
   if (anyKeywords.length) {
     // Keyword tabs: OR across every selected keyword (matches any one of
     // them), as one .or() call.
-    q = q.or(anyKeywords.map(k => `material_descr.ilike.%${esc(k)}%,category.ilike.%${esc(k)}%`).join(','));
+    q = q.or(keywordsOrExpr(anyKeywords));
   }
   if (search.trim()) {
     const terms = search.split(',').map(t => t.trim()).filter(Boolean);
@@ -106,7 +125,7 @@ export async function fetchSourceCounts({ search = '', category = '', changeTag 
     if (status) q = q.eq('status', status);
     if (category) q = q.eq('category', category);
     if (changeTag) q = q.eq('change_tag', changeTag);
-    if (anyKeywords.length) q = q.or(anyKeywords.map(k => `material_descr.ilike.%${esc(k)}%,category.ilike.%${esc(k)}%`).join(','));
+    if (anyKeywords.length) q = q.or(keywordsOrExpr(anyKeywords));
     if (search.trim()) {
       const terms = search.split(',').map(t => t.trim()).filter(Boolean);
       for (const term of terms) q = q.or(`lot_no.ilike.%${esc(term)}%,material_descr.ilike.%${esc(term)}%,railway.ilike.%${esc(term)}%,depot.ilike.%${esc(term)}%`);
@@ -135,7 +154,7 @@ export async function fetchStatusCounts({ search = '', category = '', changeTag 
     if (category) q = q.eq('category', category);
     if (changeTag) q = q.eq('change_tag', changeTag);
     if (sources.length) q = q.in('source', sources);
-    if (anyKeywords.length) q = q.or(anyKeywords.map(k => `material_descr.ilike.%${esc(k)}%,category.ilike.%${esc(k)}%`).join(','));
+    if (anyKeywords.length) q = q.or(keywordsOrExpr(anyKeywords));
     if (search.trim()) {
       const terms = search.split(',').map(t => t.trim()).filter(Boolean);
       for (const term of terms) q = q.or(`lot_no.ilike.%${esc(term)}%,material_descr.ilike.%${esc(term)}%,railway.ilike.%${esc(term)}%,depot.ilike.%${esc(term)}%`);
@@ -339,9 +358,7 @@ export async function fetchKeywordMatches(keywords) {
   if (!keywords.length) return [];
   let q = supabase.from('lots').select(LOT_LIST_COLUMNS).eq('status', 'active').order('next_auction', { ascending: true }).limit(500);
   q = excludeTestRailways(q);
-  const esc = (k) => k.replace(/[%,]/g, '');
-  const orExpr = keywords.map(k => `material_descr.ilike.%${esc(k)}%,category.ilike.%${esc(k)}%`).join(',');
-  q = q.or(orExpr);
+  q = q.or(keywordsOrExpr(keywords));
   const { data, error } = await q;
   if (error) throw error;
   return data || [];
@@ -352,11 +369,10 @@ export async function fetchKeywordMatches(keywords) {
 // from fetchKeywordMatches's own 500-row-capped result would badly
 // undercount a common keyword (most of them, in practice).
 export async function fetchKeywordSourceCount(keyword, source) {
-  const esc = keyword.replace(/[%,]/g, '');
   let q = supabase.from('lots').select('*', { count: 'exact', head: true }).eq('status', 'active');
   q = excludeTestRailways(q);
   if (source) q = q.eq('source', source);
-  q = q.or(`material_descr.ilike.%${esc}%,category.ilike.%${esc}%`);
+  q = q.or(keywordExpr(keyword));
   const { count, error } = await q;
   if (error) throw error;
   return count || 0;
