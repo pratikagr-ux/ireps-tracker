@@ -338,6 +338,35 @@ function buildDetailRows(row) {
 }
 
 // ── Login / sign-up ─────────────────────────────────────────────────────
+// Full-screen branded splash shown while the initial session check is in
+// flight (session === undefined, i.e. the very first thing the app ever
+// paints) -- echoes the app icon's navy/orange palette instead of a bare
+// "Loading…" string.
+function SplashScreen() {
+  return (
+    <div style={{
+      position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column',
+      alignItems: 'center', justifyContent: 'center',
+      background: 'linear-gradient(160deg, #0f2042 0%, #16305e 55%, #1d3f74 100%)',
+    }}>
+      <div style={{ position: 'relative', width: 128, height: 128, animation: 'splash-pop 0.5s ease-out' }}>
+        <div style={{
+          position: 'absolute', inset: -36, borderRadius: '50%',
+          background: 'radial-gradient(circle, rgba(249,146,58,0.35) 0%, rgba(249,146,58,0) 70%)',
+        }} />
+        <img src={`${import.meta.env.BASE_URL}logo.png`} alt="Auction Tracker"
+          style={{ position: 'relative', width: 128, height: 128, borderRadius: 28, boxShadow: '0 10px 40px rgba(0,0,0,0.35)' }} />
+      </div>
+      <div style={{ marginTop: 22, fontSize: 12.5, fontWeight: 600, letterSpacing: 1.6, color: 'rgba(255,255,255,0.65)', textTransform: 'uppercase' }}>
+        Auction Tracker
+      </div>
+      <div style={{ marginTop: 16, width: 120, height: 3, borderRadius: 999, background: 'rgba(255,255,255,0.15)', overflow: 'hidden' }}>
+        <div className="splash-bar-fill" />
+      </div>
+    </div>
+  );
+}
+
 function LoginScreen({ onSignedIn }) {
   const [mode, setMode] = useState('signin'); // signin | signup
   const [email, setEmail] = useState('');
@@ -1831,7 +1860,7 @@ export default function App() {
       <p>VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing from this build.</p>
     </div>;
   }
-  if (session === undefined) return <div style={{ padding: 40 }}>Loading…</div>;
+  if (session === undefined) return <SplashScreen />;
   if (!session) return <LoginScreen onSignedIn={() => {}} />;
 
   const toggleSelect = (lotNo) => {
