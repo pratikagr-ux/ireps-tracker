@@ -1345,6 +1345,7 @@ export default function App() {
   const [selectedWatch, setSelectedWatch] = useState(new Set());
   const [visibleCols, setVisibleCols] = useState(loadVisibleCols);
   const [navCollapsed, setNavCollapsed] = useState(loadNavCollapsed);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [expandedCategory, setExpandedCategory] = useState(null);
   const [divisionFilters, setDivisionFilters] = useState(new Set());
   const [subDivisionFilters, setSubDivisionFilters] = useState(new Set());
@@ -1926,6 +1927,13 @@ export default function App() {
     { id: 'lifted', label: 'Lifted Material', icon: '🚚', count: liftedMaterial.length },
     { id: 'sales', label: 'Sale Orders', icon: '🧾', count: saleOrders.length },
   ];
+  // The phone-width bottom tray only has room for the 3 things reached for
+  // most -- everything else (Categories, Keyword Watch, External Auctions,
+  // Landing Cost, Awarded Lots, Lifted Material, Sale Orders) lives behind
+  // its "Menu" sheet instead.
+  const MOBILE_PRIMARY_IDS = ['dashboard', 'lots', 'watchlist'];
+  const MOBILE_PRIMARY_TABS = TABS.filter(t => MOBILE_PRIMARY_IDS.includes(t.id));
+  const MOBILE_MENU_TABS = TABS.filter(t => !MOBILE_PRIMARY_IDS.includes(t.id));
 
   return (
     <div style={{ background: C.bg, minHeight: '100vh', fontFamily: '-apple-system,Segoe UI,Arial,sans-serif', color: C.txt }}>
@@ -2037,7 +2045,7 @@ export default function App() {
             </tbody>
           </table>
         </div>
-        <div className="mobile-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', marginBottom: 26 }}>
+        <div className="mobile-only" style={{ marginBottom: 26 }}>
           {newKeywordMatches.map(row => (
             <MobileLotCard key={row.lot_no} row={row} keywords={keywords} onDetails={() => setDetailLot(row)} />
           ))}
@@ -2101,7 +2109,7 @@ export default function App() {
             </tbody>
           </table>
         </div>
-        <div className="mobile-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', marginBottom: 26 }}>
+        <div className="mobile-only" style={{ marginBottom: 26 }}>
           {visibleUpcomingKeywordMatches.map(row => (
             <MobileLotCard key={row.lot_no} row={row} keywords={keywords} onDetails={() => setDetailLot(row)} onSkip={() => skipLot(row.lot_no)} />
           ))}
@@ -2474,7 +2482,7 @@ export default function App() {
 
         {loading && <div className="progress-bar"><div className="progress-bar-fill" /></div>}
 
-        <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto' }}>
+        <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
             <thead>
               <tr style={{ background: '#fafafa', textAlign: 'left' }}>
@@ -2535,6 +2543,15 @@ export default function App() {
             </tbody>
           </table>
         </div>
+        <div className="mobile-only">
+          {visibleLots.map(row => (
+            <MobileLotsCard key={row.lot_no} row={row} keywords={keywords}
+              selected={selected.has(row.lot_no)} onToggleSelect={() => toggleSelect(row.lot_no)}
+              bookmarked={bookmarkedSet.has(row.lot_no)} onToggleBookmark={() => toggleBookmark(row.lot_no)}
+              onDetails={() => setDetailLot(row)} />
+          ))}
+          {!visibleLots.length && !loading && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>No lots match these filters.</div>}
+        </div>
       </>)}
 
       {activeTab === 'watchlist' && (<>
@@ -2551,7 +2568,7 @@ export default function App() {
             </button>
           </div>
         </div>
-        <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto' }}>
+        <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
             <thead>
               <tr style={{ background: '#fafafa', textAlign: 'left' }}>
@@ -2577,6 +2594,16 @@ export default function App() {
               {!bookmarks.length && <tr><td colSpan={15} style={{ ...td, textAlign: 'center', color: C.sub }}>Nothing on your watchlist yet — star a lot above.</td></tr>}
             </tbody>
           </table>
+        </div>
+        <div className="mobile-only">
+          {bookmarks.map(row => (
+            <MobileWatchlistCard key={row.lot_no} row={row} keywords={keywords}
+              selected={selectedWatch.has(row.lot_no)}
+              onToggleSelect={() => setSelectedWatch(s => { const n = new Set(s); n.has(row.lot_no) ? n.delete(row.lot_no) : n.add(row.lot_no); return n; })}
+              onRemove={() => toggleBookmark(row.lot_no)} onDetails={() => setDetailLot(row)} onEdit={() => setEditWatchRow(row)}
+              onAward={() => setEditAward({ source: 'IREPS', lot_no: row.lot_no, title: row.material_descr, location: row.location, category: row.category, qty_unit: row.qty_unit, sold_rate: row.sold_rate })} />
+          ))}
+          {!bookmarks.length && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>Nothing on your watchlist yet — star a lot above.</div>}
         </div>
       </>)}
 
@@ -2712,6 +2739,55 @@ export default function App() {
       </>)}
         </div>
       </div>
+
+      {/* Phone-width bottom tray -- replaces the sidebar nav on mobile
+          (hidden there via App.css) with the 4 things actually reached for
+          on a phone: the two main list views, the Watchlist, and a Menu
+          sheet for everything else (plus Sign out, since the top header --
+          app name/last-scan/sign-out -- is hidden on mobile too). */}
+      <nav className="bottom-tray">
+        {MOBILE_PRIMARY_TABS.map(t => (
+          <button key={t.id} onClick={() => { setActiveTab(t.id); setShowMobileMenu(false); }}
+            style={{ ...trayBtnStyle, color: activeTab === t.id ? C.blue : C.sub, fontWeight: activeTab === t.id ? 700 : 400 }}>
+            <span style={{ fontSize: 18 }}>{t.icon}</span>
+            <span style={{ fontSize: 10 }}>{t.label}</span>
+          </button>
+        ))}
+        <button onClick={() => setShowMobileMenu(o => !o)}
+          style={{ ...trayBtnStyle, color: showMobileMenu || MOBILE_MENU_TABS.some(t => t.id === activeTab) ? C.blue : C.sub }}>
+          <span style={{ fontSize: 18 }}>☰</span>
+          <span style={{ fontSize: 10 }}>Menu</span>
+        </button>
+      </nav>
+
+      {showMobileMenu && (
+        <div onClick={() => setShowMobileMenu(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 50 }}>
+          <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, background: '#fff', borderRadius: '14px 14px 0 0', padding: '10px 0 max(14px, env(safe-area-inset-bottom))', boxShadow: '0 -4px 20px rgba(0,0,0,0.15)', maxHeight: '75vh', overflowY: 'auto' }}>
+            <div style={{ width: 40, height: 4, background: C.bdr, borderRadius: 999, margin: '0 auto 10px' }} />
+            {MOBILE_MENU_TABS.map(t => (
+              <button key={t.id} onClick={() => { setActiveTab(t.id); setShowMobileMenu(false); }}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 12, width: '100%', padding: '12px 20px', border: 'none',
+                  background: activeTab === t.id ? `${C.blue}14` : 'transparent', textAlign: 'left', fontSize: 14, fontFamily: 'inherit',
+                  color: activeTab === t.id ? C.blue : C.txt, fontWeight: activeTab === t.id ? 600 : 400, cursor: 'pointer',
+                }}>
+                <span style={{ fontSize: 16 }}>{t.icon}</span>
+                {t.label}
+                {t.count !== undefined && (
+                  <span style={{ marginLeft: 'auto', fontSize: 10.5, fontWeight: 700, color: C.sub, background: C.bdrSoft, borderRadius: 999, padding: '1px 6px' }}>{t.count}</span>
+                )}
+              </button>
+            ))}
+            <div style={{ borderTop: `1px solid ${C.bdr}`, margin: '8px 0' }} />
+            <button onClick={() => DB.signOut()}
+              style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', padding: '12px 20px', border: 'none', background: 'transparent', textAlign: 'left', fontSize: 14, fontFamily: 'inherit', color: C.red, cursor: 'pointer' }}>
+              <span style={{ fontSize: 16 }}>🚪</span>
+              Sign out
+            </button>
+          </div>
+        </div>
+      )}
+
       {detailLot && <LotDetailModal row={detailLot} onClose={() => setDetailLot(null)} />}
       {editWatchRow && <WatchlistEditModal row={editWatchRow} onSave={saveBookmark} onClose={() => setEditWatchRow(null)} />}
       {editExternalLot !== undefined && <ExternalLotModal row={editExternalLot} onSave={saveExternalLot} onClose={() => setEditExternalLot(undefined)} />}
@@ -2958,20 +3034,39 @@ function FullLotRow({ row, onDetails, keywords, onSkip }) {
   );
 }
 
-// Phone-width-only compact alternative to FullLotRow/FullLotColumnsHeader,
-// for the Dashboard's keyword-match lists ("New lots"/"Upcoming") -- shown
-// via the .mobile-only/.desktop-only CSS classes (App.css), not a JS
-// viewport check, consistent with how the rest of the app's mobile layout
-// works. Deliberately just the 4 things asked for (matching keyword, qty,
-// location, auction date) rather than the full column set -- material
-// description itself is implied by which keyword(s) matched, not repeated
-// here, and Source/Railway/Depot/Lot No/Category/Tag are left out
-// entirely for a genuinely concise view on a small screen. `onSkip` is
-// optional -- only the "Upcoming" list has a reason to dismiss a row.
-function MobileLotCard({ row, keywords, onDetails, onSkip }) {
+// Phone-width-only compact alternative to the full-column tables, shown via
+// the .mobile-only/.desktop-only CSS classes (App.css), not a JS viewport
+// check -- used on the Dashboard's keyword-match lists, the Lots tab and
+// the Watchlist. Each card is its own separated, self-contained block
+// (background/border/shadow/gap below), not one shared box with thin
+// dividers between un-separated rows.
+const mobileCardWrap = {
+  background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`,
+  boxShadow: '0 1px 3px rgba(15,23,42,0.05)', padding: '10px 12px', marginBottom: 10,
+};
+
+// The portion every mobile card variant shares: an optional top row
+// (selection checkbox / bookmark star / source badge / change-tag badge),
+// then the identified product + qty, matching keywords, and location --
+// everything up to each variant's own bottom section, which differs per
+// tab (Dashboard's date+Details/Skip vs Lots' date+Details vs Watchlist's
+// status/team/rate/cost and its own action buttons).
+function MobileCardTop({ row, keywords, tag, bookmarked, onToggleBookmark, selected, onToggleSelect }) {
   const product = identifyProduct(row.material_descr, row.category);
   return (
-    <div style={{ padding: '10px 12px', borderTop: `1px solid ${C.bdr}` }}>
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+        {onToggleSelect && <input type="checkbox" checked={!!selected} onChange={onToggleSelect} />}
+        {onToggleBookmark && (
+          <button onClick={onToggleBookmark} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, padding: 0, color: bookmarked ? C.amber : C.bdr }}>★</button>
+        )}
+        <SourceBadge source={row.source} />
+        {tag && (
+          <span title={tag === 'updated' ? changeTooltip(row) : undefined}>
+            <Badge text={tag} color={TAG_COLOR[tag] || C.sub} />
+          </span>
+        )}
+      </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
         <span style={{ fontSize: 13.5, fontWeight: 700 }}>{product || 'Lot'}</span>
         <span style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>{formatQtyUnit(row.qty_unit) || '-'}</span>
@@ -2980,12 +3075,70 @@ function MobileLotCard({ row, keywords, onDetails, onSkip }) {
       <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}` }}>
         <LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} />
       </div>
+    </>
+  );
+}
+
+// Dashboard's keyword-match lists ("New lots"/"Upcoming"). Deliberately
+// just source, the identified product, qty, matching keyword(s), location
+// and auction date -- material description itself is implied by the
+// identified product, not repeated here, and Railway/Depot/Lot No/Category
+// are left out entirely for a genuinely concise view on a small screen.
+// `onSkip` is optional -- only the "Upcoming" list has a reason to dismiss
+// a row.
+function MobileLotCard({ row, keywords, onDetails, onSkip }) {
+  return (
+    <div style={mobileCardWrap}>
+      <MobileCardTop row={row} keywords={keywords} />
       <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <NextAuctionInfo row={row} />
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
           <button onClick={onDetails} style={smallBtn}>Details</button>
           {onSkip && <button onClick={onSkip} style={smallBtn}>Skip</button>}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// Lots tab's mobile card -- adds the selection checkbox (bulk print) and
+// bookmark star the full table's first two columns carry, plus the
+// change-tag badge (new/updated/unchanged).
+function MobileLotsCard({ row, keywords, selected, onToggleSelect, bookmarked, onToggleBookmark, onDetails }) {
+  return (
+    <div style={mobileCardWrap}>
+      <MobileCardTop row={row} keywords={keywords} tag={row.change_tag}
+        selected={selected} onToggleSelect={onToggleSelect} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} />
+      <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <NextAuctionInfo row={row} />
+        <button onClick={onDetails} style={smallBtn}>Details</button>
+      </div>
+    </div>
+  );
+}
+
+// Watchlist's mobile card -- adds the tracking fields a bookmark carries
+// (status/team/target rate/landing cost) and its full action set
+// (Edit/Details/Mark Awarded/Remove), mirroring WatchlistRow.
+function MobileWatchlistCard({ row, keywords, selected, onToggleSelect, onRemove, onDetails, onEdit, onAward }) {
+  const cost = landingCost(row);
+  return (
+    <div style={mobileCardWrap}>
+      <MobileCardTop row={row} keywords={keywords} selected={selected} onToggleSelect={onToggleSelect} />
+      <div style={{ fontSize: 11.5, color: C.sub, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}`, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+        <Badge text={row.watch_status || 'watching'} color={WATCH_STATUS_COLOR[row.watch_status] || C.sub} />
+        {row.team && <span>{row.team}</span>}
+        {row.target_rate && <span>Target: {row.target_rate}</span>}
+        {cost !== null && <span>Landing: {cost.toFixed(2)}</span>}
+      </div>
+      <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}` }}>
+        <NextAuctionInfo row={row} />
+      </div>
+      <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <button onClick={onEdit} style={smallBtn}>Edit</button>
+        <button onClick={onDetails} style={smallBtn}>Details</button>
+        {row.watch_status === 'won' && <button onClick={onAward} style={{ ...smallBtn, color: C.green, borderColor: C.green }}>Mark Awarded</button>}
+        <button onClick={onRemove} style={{ ...smallBtn, color: C.red }}>Remove</button>
       </div>
     </div>
   );
@@ -3246,3 +3399,9 @@ function KeywordSuggestions({ existingKeywords, onAdd, summary, loading, err, on
 }
 
 const smallBtn = { padding: '4px 9px', borderRadius: 5, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 11, cursor: 'pointer' };
+
+// One button in the phone-width bottom tray (see App()'s "bottom-tray" nav).
+const trayBtnStyle = {
+  flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+  padding: '6px 0', border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit',
+};
