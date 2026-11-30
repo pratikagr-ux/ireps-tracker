@@ -1758,22 +1758,26 @@ export default function App() {
   }, [withinDivision, subDivisionFilters, minWeightMt, selectedLocationKeywords]);
 
   // Lots tab's Keyword-tab chip counts, rescoped to whichever Division/
-  // Sub-Division is currently picked -- plain keywordSourceCounts (below)
-  // is a server-side HEAD count over every active lot in a source, with
-  // no idea which division/sub-division is selected, so picking e.g.
-  // "South Eastern Railway" above didn't change what each chip's count
-  // meant. Computed client-side over withinDivision/subDivisionFilters
-  // instead, same rows visibleLots itself narrows down from.
+  // Sub-Division/weight/location-keyword filters are currently picked --
+  // plain keywordSourceCounts (below) is a server-side HEAD count over
+  // every active lot in a source, with no idea about any of those, so
+  // picking e.g. "South Eastern Railway" or a location keyword above
+  // didn't change what each chip's count meant. Computed client-side
+  // instead, over the exact same rows visibleLots itself narrows down to
+  // (minus the keyword filter itself, which is what varies per chip).
   //
   // Only reliable while no keyword tab is already active (selectedKeyword
   // Tabs empty) -- once one is, `lots` was fetched pre-filtered to just
   // that keyword (anyKeywords), so re-checking a *different* keyword
   // against it here would undercount (lots that only match the other
-  // keyword were never fetched); that combination keeps the old,
-  // division-blind counts instead, same as before this existed.
-  const divisionScopedKeywordCounts = useMemo(() => {
-    if (!divisionFilters.size || selectedKeywordTabs.size || !keywords.length) return null;
-    const rows = subDivisionFilters.size ? withinDivision.filter(r => subDivisionFilters.has(subDivisionOf(r))) : withinDivision;
+  // keyword were never fetched); that combination keeps the old, filter-
+  // blind counts instead, same as before this existed.
+  const scopedKeywordCounts = useMemo(() => {
+    if (selectedKeywordTabs.size || !keywords.length) return null;
+    if (!divisionFilters.size && !subDivisionFilters.size && !minWeightMt && !selectedLocationKeywords.size) return null;
+    let rows = subDivisionFilters.size ? withinDivision.filter(r => subDivisionFilters.has(subDivisionOf(r))) : withinDivision;
+    if (minWeightMt) rows = rows.filter(r => { const mt = qtyInMt(r.qty_unit); return mt !== null && mt >= minWeightMt; });
+    if (selectedLocationKeywords.size) rows = rows.filter(r => [...selectedLocationKeywords].some(kw => lotMatchesLocationKeyword(r, kw)));
     const counts = {};
     for (const k of keywords) {
       const bySource = {};
@@ -1783,7 +1787,7 @@ export default function App() {
       counts[k.keyword] = bySource;
     }
     return counts;
-  }, [divisionFilters, subDivisionFilters, withinDivision, selectedKeywordTabs, keywords]);
+  }, [divisionFilters, subDivisionFilters, minWeightMt, selectedLocationKeywords, withinDivision, selectedKeywordTabs, keywords]);
 
   const sourceColumns = columnsForSources(sourceFilters);
 
@@ -2602,7 +2606,7 @@ export default function App() {
             </button>
             {keywords.map(k => {
               const isActive = selectedKeywordTabs.has(k.keyword);
-              const bySource = (divisionScopedKeywordCounts ? divisionScopedKeywordCounts[k.keyword] : keywordSourceCounts[k.keyword]) || {};
+              const bySource = (scopedKeywordCounts ? scopedKeywordCounts[k.keyword] : keywordSourceCounts[k.keyword]) || {};
               // Scoped to whichever source(s) are picked in Layer 1 above --
               // with "All sources" (sourceFilters empty) this sums every
               // source, same as before; with e.g. Matex picked, it only
