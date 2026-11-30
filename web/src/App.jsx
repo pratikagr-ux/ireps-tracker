@@ -128,6 +128,24 @@ function formatQtyUnit(qty) {
   return (qty || '').replace(/Metric Tonne/gi, 'MT');
 }
 
+// Converts a lot's qty_unit ("58/Metric Tonne", "50.00 MT", "12,000.00 KGS",
+// "0.71 TO", ...) to a plain Metric Tonne number for the weight filter below,
+// or null when the unit isn't a weight at all (Numbers/Nos/Lot/byLot/E1/...)
+// -- those lots simply can't be compared against a tonnage threshold, so
+// they're excluded once one is picked rather than guessed at. Matex spells
+// tonnes "TO"/"To" (not "MT") on a good chunk of its own lots, confirmed
+// against real scraped data, so both abbreviations count.
+function qtyInMt(qty) {
+  const m = (qty || '').match(/^\s*([\d,]+(?:\.\d+)?)\s*\/?\s*(.*)$/);
+  if (!m) return null;
+  const num = parseFloat(m[1].replace(/,/g, ''));
+  if (!Number.isFinite(num)) return null;
+  const unit = m[2].trim().toLowerCase().replace(/\.$/, '');
+  if (/^(metric tonne|mt|to|tonnes?)$/.test(unit)) return num;
+  if (/^(kilogram|kgs?)$/.test(unit)) return num / 1000;
+  return null;
+}
+
 // Shared click handler for every multi-select filter-tab row (Source,
 // Division, Sub-Division, Keyword tabs): toggles one value's membership in
 // its layer's Set, leaving every other selected value alone.
@@ -312,18 +330,30 @@ function changeTooltip(row) {
 // rather than IREPS's bare code) and Railway Unit, plus the auction date --
 // are pulled to the top, ahead of the full raw catalogue dump (GST/HSN/
 // allocation codes etc.) or short fallback list below them.
+// A lot whose detail is "As per TMS lot details given." has its real
+// material(s) only in the per-item TMS breakdown table (ireps_core.py's
+// _extract_tms_items, stored as detail['TMS Items']) -- summarize the
+// distinct descriptions there instead of showing that boilerplate text.
+function tmsDescriptionSummary(tmsItems) {
+  if (!tmsItems || !tmsItems.length) return '';
+  const descs = [...new Set(tmsItems.map(i => i.description).filter(Boolean))];
+  if (!descs.length) return '';
+  return `${descs.join(', ')} (${tmsItems.length} item${tmsItems.length === 1 ? '' : 's'})`;
+}
+
 function buildDetailRows(row) {
   const entries = Object.entries(row.detail || {});
   if (entries.length) {
     const detail = row.detail;
     const top = [];
-    if (detail['Material Description']) top.push(['Material Description', detail['Material Description']]);
+    const materialDescr = tmsDescriptionSummary(detail['TMS Items']) || detail['Material Description'];
+    if (materialDescr) top.push(['Material Description', materialDescr]);
     if (row.qty_unit) top.push(['Qty', formatQtyUnit(row.qty_unit)]);
     if (detail.Custodian) top.push(['Custodian', custodianLocation(row)]);
     const railwayUnit = detail['Railway Unit/Depot'] || (row.railway ? `${row.railway} / ${row.depot}` : '');
     if (railwayUnit) top.push(['Railway Unit', railwayUnit]);
     top.push(['Auction Date', row.next_auction || '-']);
-    const promoted = new Set(['Material Description', 'Custodian', 'Railway Unit/Depot']);
+    const promoted = new Set(['Material Description', 'Custodian', 'Railway Unit/Depot', 'TMS Items']);
     return [...top, ...entries.filter(([k]) => !promoted.has(k))];
   }
   const rows = [];
@@ -560,6 +590,7 @@ function LotDetailModal({ row, onClose }) {
   if (!row) return null;
   const rows = buildDetailRows(fullRow);
   const hasDetail = !!(fullRow.detail && Object.keys(fullRow.detail).length);
+  const tmsItems = fullRow.detail?.['TMS Items'];
   const link = sourceLink(fullRow);
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }}>
@@ -601,6 +632,41 @@ function LotDetailModal({ row, onClose }) {
         {!hasDetail && (
           <div style={{ fontSize: 12, color: C.sub, marginBottom: 14 }}>
             Full catalogue detail not synced yet for this lot — it'll be fetched on the next daily scan.
+          </div>
+        )}
+
+        {/* "Material Description" on a TMS lot is just boilerplate
+            ("As per TMS lot details given.") -- the actual per-item
+            breakdown (rail/sleeper type, length, weight, exact location)
+            lives in this table instead, scraped from the same detail page
+            (see ireps_core.py's _extract_tms_items). */}
+        {tmsItems && tmsItems.length > 0 && (
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 6 }}>TMS lot breakdown ({tmsItems.length} items)</div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <thead>
+                  <tr style={{ textAlign: 'left' }}>
+                    <th style={th}>TMS Lot No</th>
+                    <th style={th}>Description</th>
+                    <th style={th}>Qty/Unit</th>
+                    <th style={th}>Wt (MT)</th>
+                    <th style={th}>Location</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tmsItems.map(item => (
+                    <tr key={item.sr_no} style={{ borderTop: `1px solid ${C.bdr}` }}>
+                      <td style={td}>{item.tms_lot_no}</td>
+                      <td style={td}>{item.description}</td>
+                      <td style={td}>{item.qty_unit}</td>
+                      <td style={td}>{item.std_weight_mt}</td>
+                      <td style={td}>{item.location}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
@@ -1454,6 +1520,7 @@ export default function App() {
   const [expandedCategory, setExpandedCategory] = useState(null);
   const [divisionFilters, setDivisionFilters] = useState(new Set());
   const [subDivisionFilters, setSubDivisionFilters] = useState(new Set());
+  const [minWeightMt, setMinWeightMt] = useState(0); // 0 = no filter, else 50/100 (Metric Tonnes)
   const [selectedKeywordTabs, setSelectedKeywordTabs] = useState(new Set());
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -1642,10 +1709,11 @@ export default function App() {
     return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 25);
   }, [withinDivision, divisionFilters]);
 
-  const visibleLots = useMemo(
-    () => subDivisionFilters.size ? withinDivision.filter(r => subDivisionFilters.has(subDivisionOf(r))) : withinDivision,
-    [withinDivision, subDivisionFilters]
-  );
+  const visibleLots = useMemo(() => {
+    let rows = subDivisionFilters.size ? withinDivision.filter(r => subDivisionFilters.has(subDivisionOf(r))) : withinDivision;
+    if (minWeightMt) rows = rows.filter(r => { const mt = qtyInMt(r.qty_unit); return mt !== null && mt >= minWeightMt; });
+    return rows;
+  }, [withinDivision, subDivisionFilters, minWeightMt]);
 
   const sourceColumns = columnsForSources(sourceFilters);
 
@@ -2587,6 +2655,22 @@ export default function App() {
                     background: active ? C.blue : '#fff', color: active ? '#fff' : C.txt,
                   }}>
                   {s.label}{count !== undefined ? ` (${count})` : ''}
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {[{ mt: 0, label: 'Any wt' }, { mt: 50, label: '50+ MT' }, { mt: 100, label: '100+ MT' }].map(w => {
+              const active = minWeightMt === w.mt;
+              return (
+                <button key={w.mt} onClick={() => setMinWeightMt(w.mt)}
+                  title="By quantity converted to Metric Tonnes (MT/Tonne/Kg) -- lots quoted in Numbers/Lot/Nos/etc. have no weight to compare and drop out once a threshold is picked"
+                  style={{
+                    padding: '8px 12px', borderRadius: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                    border: `1px solid ${active ? C.blue : C.bdr}`,
+                    background: active ? C.blue : '#fff', color: active ? '#fff' : C.txt,
+                  }}>
+                  {w.label}
                 </button>
               );
             })}

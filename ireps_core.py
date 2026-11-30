@@ -164,6 +164,43 @@ def fetch_lot_detail(session: requests.Session, lot_id: str) -> str:
     return resp.text
 
 
+def _extract_tms_items(soup: BeautifulSoup) -> list[dict[str, str]]:
+    """When a lot's "Material Description"/"Location" is just "As per TMS
+    lot details given.", the real per-item breakdown (rail/sleeper type,
+    length, weight, exact km/location) isn't in those fields at all -- it's
+    a separate table nested a few rows below them, headed SR.NO / TMS LOT NO
+    / DESCRIPTION / TMS LOT QTY/UNIT / STD WEIGHT_MT / LOCATION. Finds that
+    table by its header text (rather than position, which shifts lot to
+    lot) and returns one dict per data row.
+
+    Removes the matched table from `soup` in place -- every cell in its
+    header row carries class="formLabel" like a real label/value pair, and
+    left in place it gets mis-paired by parse_lot_detail's generic loop
+    below (e.g. "SR.NO": "TMS LOT NO", "DESCRIPTION": "TMS LOT QTY/UNIT").
+    """
+    header_cell = soup.find(
+        lambda tag: tag.name == "td" and "formLabel" in (tag.get("class") or [])
+        and tag.get_text(strip=True).upper().startswith("SR.NO")
+    )
+    if not header_cell:
+        return []
+    header_row = header_cell.find_parent("tr")
+    table = header_row.find_parent("table") if header_row else None
+    if not table:
+        return []
+    items = []
+    for tr in header_row.find_next_siblings("tr"):
+        cells = [re.sub(r"\s+", " ", c.get_text(" ", strip=True)).strip() for c in tr.find_all("td")]
+        if len(cells) < 6 or not cells[0].isdigit():
+            break
+        items.append({
+            "sr_no": cells[0], "tms_lot_no": cells[1], "description": cells[2],
+            "qty_unit": cells[3], "std_weight_mt": cells[4], "location": cells[5],
+        })
+    table.decompose()
+    return items
+
+
 def parse_lot_detail(html: str) -> dict[str, str]:
     """Parse the extra fields off the per-lot detail popup (viewLotAnon.do).
 
@@ -173,6 +210,7 @@ def parse_lot_detail(html: str) -> dict[str, str]:
     whole row (which breaks on odd cell counts and colspan rows).
     """
     soup = BeautifulSoup(html, "lxml")
+    tms_items = _extract_tms_items(soup)
     out: dict[str, str] = {}
     for tr in soup.find_all("tr"):
         cells = tr.find_all("td")
@@ -188,6 +226,8 @@ def parse_lot_detail(html: str) -> dict[str, str]:
                 i += 2
             else:
                 i += 1
+    if tms_items:
+        out["TMS Items"] = tms_items
     return out
 
 
