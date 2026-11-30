@@ -1668,13 +1668,24 @@ export default function App() {
       .sort((a, b) => a._daysTo - b._daysTo);
   }, [keywordMatches, skippedLotNos]);
 
-  // Distinct divisionOf() values within upcomingKeywordMatches, by count,
-  // for the Dashboard's filter chips -- the same IREPS railway zone/MSTC
-  // city/Matex organizing-company grouping the Lots tab's Division layer
-  // uses (divisionOf, below), rather than the free-text Location column --
-  // a plain location name is too granular/inconsistent to chip-filter by
-  // (e.g. every individual depot address), where the railway or organizing
-  // company is the level you actually think in.
+  // Distinct divisionOf() values for the Dashboard's filter chips -- the
+  // same IREPS railway zone/MSTC city/Matex organizing-company grouping
+  // the Lots tab's Division layer uses (divisionOf, below), rather than
+  // the free-text Location column -- a plain location name is too
+  // granular/inconsistent to chip-filter by (e.g. every individual depot
+  // address), where the railway or organizing company is the level you
+  // actually think in.
+  //
+  // The chip's own COUNT is still how many of its matches are upcoming in
+  // the next 7 days (upcomingKeywordMatches) -- but every division that
+  // has ANY active keyword match at all (keywordMatches, not time-boxed)
+  // gets a chip, even at 0, rather than silently not appearing just
+  // because nothing of its matches happens to be due this particular
+  // week. A division previously missing here looked like it had no
+  // keyword interest at all, when it really just had nothing upcoming
+  // *right now*. Capped higher than the Lots tab's own per-source
+  // Division list (25) since this one combines every source's divisions/
+  // cities/orgs together rather than showing just one source at a time.
   const upcomingLocations = useMemo(() => {
     const counts = {};
     for (const row of upcomingKeywordMatches) {
@@ -1682,8 +1693,12 @@ export default function App() {
       if (!d) continue;
       counts[d] = (counts[d] || 0) + 1;
     }
-    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 25);
-  }, [upcomingKeywordMatches]);
+    for (const row of keywordMatches) {
+      const d = divisionOf(row);
+      if (d && !(d in counts)) counts[d] = 0;
+    }
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 40);
+  }, [upcomingKeywordMatches, keywordMatches]);
 
   // OR across whichever chips are selected -- same semantics as the Lots
   // tab's Keyword row (matches a row that satisfies ANY picked keyword,
@@ -2482,10 +2497,12 @@ export default function App() {
             </button>
             {upcomingLocations.map(([name, count]) => (
               <button key={name} onClick={() => setDashboardLocationFilters(prev => { const next = new Set(prev); next.has(name) ? next.delete(name) : next.add(name); saveDashboardLocationFilters(next); return next; })}
+                title={count === 0 ? 'Has active keyword matches, but none auctioning in the next 7 days' : undefined}
                 style={{
                   padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
                   border: `1px solid ${dashboardLocationFilters.has(name) ? C.blue : C.bdr}`,
                   background: dashboardLocationFilters.has(name) ? `${C.blue}1a` : '#fff', color: dashboardLocationFilters.has(name) ? C.blue : C.txt,
+                  opacity: count === 0 ? 0.55 : 1,
                 }}>
                 {name} ({count})
               </button>
