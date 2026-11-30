@@ -40,7 +40,7 @@ function sourceLink(row) {
 function shareMessage(row) {
   const link = sourceLink(row);
   const lines = [
-    identifyProduct(row.material_descr, row.category) || row.material_descr || `Lot ${row.lot_no}`,
+    identifyProduct(materialDescrOf(row), row.category) || materialDescrOf(row) || `Lot ${row.lot_no}`,
     `Qty: ${formatQtyUnit(row.qty_unit) || '-'}`,
     `Location: ${row.location || describeLocation(row.railway, row.depot) || '-'}`,
     `Auction: ${row.next_auction || '-'}`,
@@ -278,7 +278,7 @@ function lotMatchesLocationKeyword(row, keyword) {
 // loosen this check further.
 function matchingKeywordsFor(row, keywordList) {
   if (!keywordList || !keywordList.length) return [];
-  const text = `${row.material_descr || ''} ${row.category || ''}`.toLowerCase();
+  const text = `${materialDescrOf(row) || ''} ${row.category || ''}`.toLowerCase();
   return keywordList.filter(k => {
     const words = k.keyword.toLowerCase().split(/\s+/).filter(Boolean);
     return words.length > 0 && words.every(w => text.includes(w));
@@ -360,6 +360,27 @@ function tmsDescriptionSummary(tmsItems) {
   return `${descs.join(', ')} (${tmsItems.length} item${tmsItems.length === 1 ? '' : 's'})`;
 }
 
+// A row's TMS items, however it's carrying them -- the full `detail` jsonb
+// (lot detail modal/print, once ensureDetail has fetched it) has the real
+// parsed array already; a plain list row (Lots table, Watchlist, Dashboard)
+// only ever carries the lightweight `tms_items` text alias (LOT_LIST_
+// COLUMNS, dataClient.js), a JSON-stringified copy of the same array kept
+// cheap to select on every row.
+function parsedTmsItems(row) {
+  if (row.detail && row.detail['TMS Items']) return row.detail['TMS Items'];
+  if (!row.tms_items) return null;
+  try { return JSON.parse(row.tms_items); } catch { return null; }
+}
+
+// The material description to actually SHOW for a row, everywhere one is
+// shown -- a TMS lot's real `material_descr` column is just boilerplate
+// ("As per TMS lot details given."), so this substitutes the summarized
+// real content whenever it's available, falling back to the plain column
+// for every other lot.
+function materialDescrOf(row) {
+  return tmsDescriptionSummary(parsedTmsItems(row)) || row.material_descr;
+}
+
 function buildDetailRows(row) {
   const entries = Object.entries(row.detail || {});
   if (entries.length) {
@@ -376,7 +397,7 @@ function buildDetailRows(row) {
     return [...top, ...entries.filter(([k]) => !promoted.has(k))];
   }
   const rows = [];
-  rows.push(['Material Description', row.material_descr || '-']);
+  rows.push(['Material Description', materialDescrOf(row) || '-']);
   if (row.qty_unit) rows.push(['Qty', formatQtyUnit(row.qty_unit)]);
   rows.push(['Custodian', custodianLocation(row)]);
   if (row.railway) rows.push(['Railway Unit', `${row.railway} / ${row.depot}`]);
@@ -558,7 +579,7 @@ const LOT_PRINT_COLUMNS = [
   { header: 'Qty/Unit', get: r => formatQtyUnit(r.qty_unit) },
   { header: 'Category', get: r => r.category },
   { header: 'Min Incr', get: r => r.min_incr },
-  { header: 'Material Descr.', get: r => r.material_descr },
+  { header: 'Material Descr.', get: r => materialDescrOf(r) },
   { header: 'Next Auction', get: r => r.next_auction || '' },
 ];
 
@@ -580,7 +601,7 @@ async function printLotDetail(row) {
     h1{font-size:1.2rem} table{border-collapse:collapse;width:100%;font-size:0.85rem;margin-bottom:1rem}
     td{border:1px solid #999;padding:0.4rem 0.6rem;text-align:left;vertical-align:top}
     </style></head><body>
-    <h1>Lot ${escapeHtml(row.lot_no)} - ${escapeHtml(row.material_descr)}</h1>
+    <h1>Lot ${escapeHtml(row.lot_no)} - ${escapeHtml(materialDescrOf(row))}</h1>
     <table>${rowsHtml}</table>
     ${!hasDetail ? '<p><i>Full catalogue detail not synced yet for this lot — showing our own scan summary instead.</i></p>' : ''}
     <script>window.onload = () => window.print();</script>
@@ -618,7 +639,7 @@ function LotDetailModal({ row, onClose }) {
           <div style={{ fontWeight: 700, fontSize: 15 }}>Lot {row.lot_no}</div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: C.sub, lineHeight: 1 }}>×</button>
         </div>
-        <div style={{ fontSize: 12.5, color: C.sub, marginBottom: 14 }}>{row.material_descr}</div>
+        <div style={{ fontSize: 12.5, color: C.sub, marginBottom: 14 }}>{materialDescrOf(fullRow)}</div>
 
         {row.change_tag === 'updated' && row.change_detail && Object.keys(row.change_detail).length > 0 && (
           <div style={{ marginBottom: 14 }}>
@@ -742,7 +763,7 @@ function WatchlistEditModal({ row, onSave, onClose }) {
           <div style={{ fontWeight: 700, fontSize: 15 }}>Watchlist · Lot {row.lot_no}</div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: C.sub, lineHeight: 1 }}>×</button>
         </div>
-        <div style={{ fontSize: 12.5, color: C.sub, marginBottom: 16 }}>{row.material_descr}</div>
+        <div style={{ fontSize: 12.5, color: C.sub, marginBottom: 16 }}>{materialDescrOf(row)}</div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, marginBottom: 14 }}>
           <label style={field}>
@@ -1831,7 +1852,7 @@ export default function App() {
     const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
     const items = [
       ...bookmarks.filter(b => b.watch_status === 'participating').map(b => ({
-        key: b.lot_no, source: 'IREPS', lot_no: b.lot_no, material_descr: b.material_descr,
+        key: b.lot_no, source: 'IREPS', lot_no: b.lot_no, material_descr: materialDescrOf(b),
         when: b.next_auction || '-', days: daysToAuction(b.next_auction), row: b, kind: 'bookmark',
       })),
       ...externalLots.filter(e => e.watch_status === 'participating').map(e => {
@@ -2964,7 +2985,7 @@ export default function App() {
                   {visibleCols.category && <td style={td} title={row.category}>{row.category}</td>}
                   {visibleCols.material_descr && (
                     <td style={{ ...td, whiteSpace: 'normal' }}>
-                      {row.material_descr}
+                      {materialDescrOf(row)}
                       <KeywordMatchChips row={row} keywords={keywords} />
                     </td>
                   )}
@@ -3034,7 +3055,7 @@ export default function App() {
                   selected={selectedWatch.has(row.lot_no)}
                   onToggleSelect={() => setSelectedWatch(s => { const n = new Set(s); n.has(row.lot_no) ? n.delete(row.lot_no) : n.add(row.lot_no); return n; })}
                   onRemove={() => toggleBookmark(row.lot_no)} onDetails={() => setDetailLot(row)} onEdit={() => setEditWatchRow(row)} keywords={keywords}
-                  onAward={() => setEditAward({ source: 'IREPS', lot_no: row.lot_no, title: row.material_descr, location: row.location, category: row.category, qty_unit: row.qty_unit, sold_rate: row.sold_rate })} />
+                  onAward={() => setEditAward({ source: 'IREPS', lot_no: row.lot_no, title: materialDescrOf(row), location: row.location, category: row.category, qty_unit: row.qty_unit, sold_rate: row.sold_rate })} />
               ))}
               {!bookmarks.length && <tr><td colSpan={15} style={{ ...td, textAlign: 'center', color: C.sub }}>Nothing on your watchlist yet — star a lot above.</td></tr>}
             </tbody>
@@ -3046,7 +3067,7 @@ export default function App() {
               selected={selectedWatch.has(row.lot_no)}
               onToggleSelect={() => setSelectedWatch(s => { const n = new Set(s); n.has(row.lot_no) ? n.delete(row.lot_no) : n.add(row.lot_no); return n; })}
               onRemove={() => toggleBookmark(row.lot_no)} onDetails={() => setDetailLot(row)} onEdit={() => setEditWatchRow(row)}
-              onAward={() => setEditAward({ source: 'IREPS', lot_no: row.lot_no, title: row.material_descr, location: row.location, category: row.category, qty_unit: row.qty_unit, sold_rate: row.sold_rate })} />
+              onAward={() => setEditAward({ source: 'IREPS', lot_no: row.lot_no, title: materialDescrOf(row), location: row.location, category: row.category, qty_unit: row.qty_unit, sold_rate: row.sold_rate })} />
           ))}
           {!bookmarks.length && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>Nothing on your watchlist yet — star a lot above.</div>}
         </div>
@@ -3094,7 +3115,7 @@ export default function App() {
                   <td style={{ ...td, fontWeight: i === 0 ? 600 : 400, color: i === 0 ? C.txt : C.sub }}>{i === 0 ? cat : ''}</td>
                   <td style={td}>{source}</td>
                   <td style={td}>{row.lot_no || row.external_lot_no || '-'}</td>
-                  <td style={{ ...clipTd, maxWidth: 260 }} title={row.material_descr || row.title}>{row.material_descr || row.title}</td>
+                  <td style={{ ...clipTd, maxWidth: 260 }} title={materialDescrOf(row) || row.title}>{materialDescrOf(row) || row.title}</td>
                   <td style={td}>{row.target_rate || '-'}</td>
                   <td style={td}>{row.lifting_expense || '-'}</td>
                   <td style={td}>{row.transport_expense || '-'}</td>
@@ -3337,7 +3358,7 @@ function WatchlistRow({ row, selected, onToggleSelect, onRemove, onDetails, onEd
       <td style={td}>{formatQtyUnit(row.qty_unit)}</td>
       <td style={td}>{row.category}</td>
       <td style={{ ...td, whiteSpace: 'normal', maxWidth: 240 }}>
-        {row.material_descr}
+        {materialDescrOf(row)}
         <KeywordMatchChips row={row} keywords={keywords} />
       </td>
       <NextAuctionCell row={row} />
@@ -3474,7 +3495,7 @@ function FullLotRow({ row, onDetails, keywords, onSkip, bookmarked, onToggleBook
       <td style={td}>{formatQtyUnit(row.qty_unit)}</td>
       <td style={td} title={row.category}>{row.category}</td>
       <td style={{ ...td, whiteSpace: 'normal' }}>
-        {row.material_descr}
+        {materialDescrOf(row)}
         <KeywordMatchChips row={row} keywords={keywords} />
       </td>
       <NextAuctionCell row={row} />
@@ -3505,7 +3526,7 @@ const mobileCardWrap = {
 // tab (Dashboard's date+Details/Skip vs Lots' date+Details vs Watchlist's
 // status/team/rate/cost and its own action buttons).
 function MobileCardTop({ row, keywords, tag, bookmarked, onToggleBookmark, selected, onToggleSelect }) {
-  const product = identifyProduct(row.material_descr, row.category);
+  const product = identifyProduct(materialDescrOf(row), row.category);
   return (
     <>
       {/* Left group (checkbox/star/source/tag) paired against qty on the

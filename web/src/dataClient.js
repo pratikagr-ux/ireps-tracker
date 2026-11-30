@@ -110,6 +110,14 @@ const LOT_LIST_COLUMNS = [
   'lot_no', 'lot_id', 'source', 'railway', 'depot', 'qty_unit', 'category', 'min_incr',
   'material_descr', 'next_auction', 'status', 'change_tag', 'change_detail', 'relist_count',
   'custodian:detail->>Custodian', 'detail_location:detail->>Location', 'detail_state:detail->>State',
+  // A TMS lot's `material_descr` is just "As per TMS lot details given."
+  // -- the real content (ireps_core.py's _extract_tms_items) lives in this
+  // one jsonb key, which is small (~80 active lots have it, null for
+  // everyone else) unlike the rest of `detail`, so it's cheap to carry on
+  // every list row -- materialDescrOf (App.jsx) summarizes it in place of
+  // the boilerplate text. PostgREST needs the key quoted since it has a
+  // space in it.
+  'tms_items:detail->>"TMS Items"',
   // Matex-only (see matex_autoscan.py's build_events_from_authenticated):
   // the auction's organizer company and its specific plant/mine/depot
   // within that company -- the exact facility Matex itself only reveals
