@@ -1616,6 +1616,22 @@ export default function App() {
     [keywordMatches]
   );
 
+  // Dashboard "Scan status by source" tiles: how many of the currently
+  // active keyword matches (any saved keyword) sit in each source, and how
+  // many of those are new since the last scan -- same keywordMatches/
+  // newKeywordMatches the sections below the tiles already use, just
+  // bucketed by source so each tile can show its own slice.
+  const keywordMatchCountsBySource = useMemo(() => {
+    const counts = {};
+    for (const row of keywordMatches) counts[row.source] = (counts[row.source] || 0) + 1;
+    return counts;
+  }, [keywordMatches]);
+  const newKeywordMatchCountsBySource = useMemo(() => {
+    const counts = {};
+    for (const row of newKeywordMatches) counts[row.source] = (counts[row.source] || 0) + 1;
+    return counts;
+  }, [newKeywordMatches]);
+
   // Dashboard: keyword matches whose next auction falls within the next 7
   // days, soonest first.
   const upcomingKeywordMatches = useMemo(() => {
@@ -1740,6 +1756,34 @@ export default function App() {
     if (selectedLocationKeywords.size) rows = rows.filter(r => [...selectedLocationKeywords].some(kw => lotMatchesLocationKeyword(r, kw)));
     return rows;
   }, [withinDivision, subDivisionFilters, minWeightMt, selectedLocationKeywords]);
+
+  // Lots tab's Keyword-tab chip counts, rescoped to whichever Division/
+  // Sub-Division is currently picked -- plain keywordSourceCounts (below)
+  // is a server-side HEAD count over every active lot in a source, with
+  // no idea which division/sub-division is selected, so picking e.g.
+  // "South Eastern Railway" above didn't change what each chip's count
+  // meant. Computed client-side over withinDivision/subDivisionFilters
+  // instead, same rows visibleLots itself narrows down from.
+  //
+  // Only reliable while no keyword tab is already active (selectedKeyword
+  // Tabs empty) -- once one is, `lots` was fetched pre-filtered to just
+  // that keyword (anyKeywords), so re-checking a *different* keyword
+  // against it here would undercount (lots that only match the other
+  // keyword were never fetched); that combination keeps the old,
+  // division-blind counts instead, same as before this existed.
+  const divisionScopedKeywordCounts = useMemo(() => {
+    if (!divisionFilters.size || selectedKeywordTabs.size || !keywords.length) return null;
+    const rows = subDivisionFilters.size ? withinDivision.filter(r => subDivisionFilters.has(subDivisionOf(r))) : withinDivision;
+    const counts = {};
+    for (const k of keywords) {
+      const bySource = {};
+      for (const row of rows) {
+        if (matchingKeywordsFor(row, [k]).length) bySource[row.source] = (bySource[row.source] || 0) + 1;
+      }
+      counts[k.keyword] = bySource;
+    }
+    return counts;
+  }, [divisionFilters, subDivisionFilters, withinDivision, selectedKeywordTabs, keywords]);
 
   const sourceColumns = columnsForSources(sourceFilters);
 
@@ -2239,6 +2283,14 @@ export default function App() {
                     <span style={{ color: C.red, fontWeight: 600 }}>{s.expired_count} expired</span>
                   </div>
                 </>)}
+                {keywords.length > 0 && (
+                  <div style={{ fontSize: 11.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}` }}>
+                    <span style={{ fontWeight: 700 }}>{keywordMatchCountsBySource[src] || 0}</span> matching your keywords
+                    {newKeywordMatchCountsBySource[src] > 0 && (
+                      <span style={{ marginLeft: 5, color: C.green, fontWeight: 700 }}>+{newKeywordMatchCountsBySource[src]} new</span>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -2550,7 +2602,7 @@ export default function App() {
             </button>
             {keywords.map(k => {
               const isActive = selectedKeywordTabs.has(k.keyword);
-              const bySource = keywordSourceCounts[k.keyword] || {};
+              const bySource = (divisionScopedKeywordCounts ? divisionScopedKeywordCounts[k.keyword] : keywordSourceCounts[k.keyword]) || {};
               // Scoped to whichever source(s) are picked in Layer 1 above --
               // with "All sources" (sourceFilters empty) this sums every
               // source, same as before; with e.g. Matex picked, it only
