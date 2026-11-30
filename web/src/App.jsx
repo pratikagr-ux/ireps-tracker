@@ -1557,6 +1557,12 @@ export default function App() {
   // most of the time, and with up to 25 location chips it's a lot of
   // visual weight to always show above the list it filters.
   const [showDashboardLocationFilter, setShowDashboardLocationFilter] = useState(false);
+  // Shared keyword-chip filter for both the "New lots" and "Upcoming"
+  // sections below -- multi-select/OR, same as the Lots tab's own Keyword
+  // row. Deliberately one shared selection rather than two: both sections
+  // are "matching your keywords" views of the same keywordMatches, so a
+  // single control above them both is one less thing to set twice.
+  const [selectedDashboardKeywordChips, setSelectedDashboardKeywordChips] = useState(new Set());
   const [newKeyword, setNewKeyword] = useState('');
   const [showInlineKeywordAdd, setShowInlineKeywordAdd] = useState(false);
   const [draggedKeywordId, setDraggedKeywordId] = useState(null);
@@ -1658,10 +1664,38 @@ export default function App() {
     return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 25);
   }, [upcomingKeywordMatches]);
 
-  const visibleUpcomingKeywordMatches = useMemo(
-    () => dashboardLocationFilters.size ? upcomingKeywordMatches.filter(r => dashboardLocationFilters.has(divisionOf(r))) : upcomingKeywordMatches,
-    [upcomingKeywordMatches, dashboardLocationFilters]
+  // OR across whichever chips are selected -- same semantics as the Lots
+  // tab's Keyword row (matches a row that satisfies ANY picked keyword,
+  // not all of them).
+  function matchesSelectedDashboardChips(row) {
+    if (!selectedDashboardKeywordChips.size) return true;
+    return matchingKeywordsFor(row, keywords).some(k => selectedDashboardKeywordChips.has(k.keyword));
+  }
+
+  const visibleNewKeywordMatches = useMemo(
+    () => selectedDashboardKeywordChips.size ? newKeywordMatches.filter(matchesSelectedDashboardChips) : newKeywordMatches,
+    [newKeywordMatches, keywords, selectedDashboardKeywordChips]
   );
+
+  const visibleUpcomingKeywordMatches = useMemo(() => {
+    let rows = dashboardLocationFilters.size ? upcomingKeywordMatches.filter(r => dashboardLocationFilters.has(divisionOf(r))) : upcomingKeywordMatches;
+    if (selectedDashboardKeywordChips.size) rows = rows.filter(matchesSelectedDashboardChips);
+    return rows;
+  }, [upcomingKeywordMatches, dashboardLocationFilters, keywords, selectedDashboardKeywordChips]);
+
+  // Per-chip counts for the shared New-lots/Upcoming keyword filter --
+  // how many rows across BOTH lists (deduped by lot_no) that keyword
+  // alone would match, so the chips give a useful hint regardless of
+  // which of the two differently-scoped lists you're actually looking at.
+  const dashboardKeywordChipCounts = useMemo(() => {
+    const unioned = new Map();
+    for (const r of newKeywordMatches) unioned.set(r.lot_no, r);
+    for (const r of upcomingKeywordMatches) unioned.set(r.lot_no, r);
+    const rows = [...unioned.values()];
+    const counts = {};
+    for (const k of keywords) counts[k.keyword] = rows.filter(r => matchingKeywordsFor(r, [k]).length).length;
+    return counts;
+  }, [newKeywordMatches, upcomingKeywordMatches, keywords]);
 
   // Keyword Watch: for each saved keyword, how many matches it has in each
   // source -- computed client-side over the already-fetched (OR'd-together)
@@ -2320,6 +2354,39 @@ export default function App() {
           })}
         </div>
 
+        {/* Shared keyword-chip filter for both lists below -- multi-select/
+            OR, same semantics as the Lots tab's own Keyword row. One
+            control rather than two since both sections are just different
+            slices (new-this-scan / next-7-days) of the same keywordMatches. */}
+        {keywords.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: 11, color: C.sub, fontWeight: 600 }}>Keyword filter (New lots + Upcoming):</span>
+            <button onClick={() => setSelectedDashboardKeywordChips(new Set())}
+              style={{
+                padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                border: `1px solid ${!selectedDashboardKeywordChips.size ? C.amber : C.bdr}`,
+                background: !selectedDashboardKeywordChips.size ? `${C.amber}1a` : '#fff',
+                color: !selectedDashboardKeywordChips.size ? C.amber : C.txt,
+              }}>
+              All
+            </button>
+            {keywords.map(k => {
+              const isActive = selectedDashboardKeywordChips.has(k.keyword);
+              return (
+                <button key={k.id} onClick={() => toggleInSet(setSelectedDashboardKeywordChips, k.keyword)}
+                  style={{
+                    padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                    border: `1px solid ${isActive ? C.amber : C.bdr}`,
+                    background: isActive ? `${C.amber}1a` : '#fff',
+                    color: isActive ? C.amber : C.txt,
+                  }}>
+                  {k.keyword} ({dashboardKeywordChipCounts[k.keyword] || 0})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Desktop only -- on mobile the Dashboard shows just the
             time-boxed "Upcoming (next 7 days)" section below, since this
             one isn't date-limited and tends to bury genuinely-upcoming
@@ -2327,14 +2394,17 @@ export default function App() {
         <div className="desktop-only">
           <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>New lots matching your keywords</h2>
           <div style={{ fontSize: 12, color: C.sub, marginBottom: 8 }}>Found in the most recent scan — from your saved keywords on the Keyword Watch tab.</div>
-          <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
+          {/* maxHeight+overflow (overflow alone did nothing without a
+              height to actually constrain) -- this list only grows over
+              time, and was becoming a long page-scroll before this. */}
+          <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', maxHeight: 420, marginBottom: 26 }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
-              <thead><FullLotColumnsHeader /></thead>
+              <thead style={{ position: 'sticky', top: 0, zIndex: 1 }}><FullLotColumnsHeader /></thead>
               <tbody>
-                {newKeywordMatches.map(row => (
+                {visibleNewKeywordMatches.map(row => (
                   <FullLotRow key={row.lot_no} row={row} onDetails={() => setDetailLot(row)} keywords={keywords} />
                 ))}
-                {!newKeywordMatches.length && <tr><td colSpan={10} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>No new lots from the last scan match your saved keywords.</td></tr>}
+                {!visibleNewKeywordMatches.length && <tr><td colSpan={10} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>No new lots from the last scan match your saved keywords.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -2386,9 +2456,9 @@ export default function App() {
             )}
           </div>
         )}
-        <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', marginBottom: 26 }}>
+        <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto', maxHeight: 420, marginBottom: 26 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, tableLayout: 'fixed' }}>
-            <thead><FullLotColumnsHeader withBookmark /></thead>
+            <thead style={{ position: 'sticky', top: 0, zIndex: 1 }}><FullLotColumnsHeader withBookmark /></thead>
             <tbody>
               {visibleUpcomingKeywordMatches.map(row => (
                 <FullLotRow key={row.lot_no} row={row} onDetails={() => setDetailLot(row)} keywords={keywords} onSkip={() => skipLot(row.lot_no)}
@@ -2398,7 +2468,7 @@ export default function App() {
             </tbody>
           </table>
         </div>
-        <div className="mobile-only" style={{ marginBottom: 26 }}>
+        <div className="mobile-only" style={{ overflow: 'auto', maxHeight: 520, marginBottom: 26 }}>
           {visibleUpcomingKeywordMatches.map(row => (
             <MobileLotCard key={row.lot_no} row={row} keywords={keywords} onDetails={() => setDetailLot(row)} onSkip={() => skipLot(row.lot_no)}
               bookmarked={bookmarkedSet.has(row.lot_no)} onToggleBookmark={() => toggleBookmark(row.lot_no)} />
