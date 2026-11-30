@@ -458,28 +458,39 @@ export function codesMatchingPlaceName(term) {
   return [...codes].slice(0, 40);
 }
 
-// Rail/sleeper/crossing weight class -- "60 kG", "52Kg", "52/60 kg" all turn
-// up verbatim in these descriptions (the permanent-way rail section, which
-// also doubles as the matching sleeper/crossing's class) -- e.g. "60kg".
-// 2-3 digits only: real weight classes are in that range (52/60/90), while
-// a bulk quantity-in-kg mentioned inline runs much higher and lives in its
-// own qty_unit column anyway, not usually repeated in material_descr.
+// Rail/sleeper/crossing weight class(es) -- "60 kG", "52Kg", "52/60 kg" all
+// turn up verbatim in these descriptions (the permanent-way rail section,
+// which also doubles as the matching sleeper/crossing's class) -- e.g.
+// "60kg". 2-3 digits only: real weight classes are in that range
+// (52/60/90), while a bulk quantity-in-kg mentioned inline runs much
+// higher and lives in its own qty_unit column anyway, not usually
+// repeated in material_descr.
 //
 // Older rail sections are classed in lbs/yard instead of kg/metre (e.g.
 // "90 LBS", pre-dating the 52kg/60kg metric standards) -- Indian Railways'
 // own shorthand for that is "90R" (not "90kg", which would misstate the
-// unit), so it gets its own suffix rather than reusing the kg one. Scoped
-// to text that actually mentions a rail: a sleeper's own lbs weight (e.g.
-// "ST Sleeper (171 LBs)") isn't a rail section at all, and "171R" isn't a
-// real classification -- the "NNR" shorthand only exists for rails.
-function weightClass(text) {
-  const kg = text.match(/\b(\d{2,3}(?:\/\d{2,3})?)\s*-?\s*kg\b/i);
-  if (kg) return `${kg[1]}kg`;
+// unit), which some lots spell out directly ("Rail 90R") and others only
+// give in lbs ("90 LBS") for this to convert -- both resolve to the same
+// "90R". Scoped to text that actually mentions a rail: a sleeper's own
+// lbs weight (e.g. "ST Sleeper (171 LBs)") isn't a rail section at all,
+// and "171R" isn't a real classification -- the "NNR" shorthand only
+// exists for rails.
+//
+// A multi-item lot can mention more than one weight class at once (e.g.
+// "Rail 52 Kg ..., Rail 60 Kg ... (2 items)") -- returns every distinct
+// one found, in the order it first appears, so identifyProduct can show
+// each with its own qualifiers instead of silently dropping all but the
+// first.
+function allWeightClasses(text) {
+  const out = [];
+  const seen = new Set();
+  const add = (v) => { if (!seen.has(v)) { seen.add(v); out.push(v); } };
+  for (const m of text.matchAll(/\b(\d{2,3}(?:\/\d{2,3})?)\s*-?\s*kg\b/gi)) add(`${m[1]}kg`);
   if (/\brails?\b/i.test(text)) {
-    const lbs = text.match(/\b(\d{2,3})\s*-?\s*lbs?\b/i);
-    if (lbs) return `${lbs[1]}R`;
+    for (const m of text.matchAll(/\b(\d{2,3})\s*-?\s*lbs?\b/gi)) add(`${m[1]}R`);
+    for (const m of text.matchAll(/\b(\d{2,3})\s*-?\s*r\b/gi)) add(`${m[1]}R`);
   }
-  return '';
+  return out;
 }
 
 // A sleeper lot is either ST (Steel Trough) or PSC (Pre-stressed Concrete)
@@ -541,15 +552,24 @@ function baseProductLabel(text) {
 // suffixed with its length qualifier, whenever those are actually present
 // in the text -- so a card can show what it is at a
 // glance without opening Details, not just a single generic word.
+//
+// A lot that mentions more than one weight class at once (e.g. "Rail 52
+// Kg ... (4 Stack), Rail 60 Kg ... (4 Stack) (2 items)") gets one
+// "weight product length" segment per class, joined with " & " --
+// "52kg Rail 1 Mtr+ & 60kg Rail 1 Mtr+" -- rather than silently
+// collapsing to just the first one mentioned.
 export function identifyProduct(materialDescr, category) {
   const text = `${materialDescr || ''} ${category || ''}`;
   if (!text.trim()) return '';
   const product = baseProductLabel(text);
   if (!product) return category || '';
-  const weight = weightClass(text);
+  const weights = allWeightClasses(text);
   const length = lengthQualifier(materialDescr, text);
   const cut = /\brail\b/i.test(product) && /\bcut\b/i.test(text) ? 'Cut ' : '';
   const sleeperType = /\bsleeper\b/i.test(product) ? sleeperQualifier(text) : '';
-  const parts = [weight, cut.trim(), sleeperType, product, length].filter(Boolean);
+  if (weights.length > 1) {
+    return weights.map(w => [w, cut.trim(), sleeperType, product, length].filter(Boolean).join(' ')).join(' & ');
+  }
+  const parts = [weights[0] || '', cut.trim(), sleeperType, product, length].filter(Boolean);
   return parts.join(' ');
 }
