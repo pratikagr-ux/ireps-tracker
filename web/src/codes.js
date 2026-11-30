@@ -476,20 +476,29 @@ export function codesMatchingPlaceName(term) {
 // and "171R" isn't a real classification -- the "NNR" shorthand only
 // exists for rails.
 //
-// A multi-item lot can mention more than one weight class at once (e.g.
-// "Rail 52 Kg ..., Rail 60 Kg ... (2 items)") -- returns every distinct
-// one found, in the order it first appears, so identifyProduct can show
-// each with its own qualifiers instead of silently dropping all but the
-// first.
+// A lot can mention more than one weight class at once -- either several
+// separately-itemized ones ("Rail 52 Kg ..., Rail 60 Kg ... (2 items)")
+// or several mixed together in one phrase ("90R & 52/60 KG", where
+// "52/60" is one slash-joined mention of two distinct classes, not a
+// single "52/60kg" class of its own). Returns every distinct one found,
+// in the order it first appears in the text (collecting kg/lbs/"NNR"
+// matches separately and sorting by match position, since "90R" and
+// "52/60 KG" are found by two different passes below but need to come
+// out in reading order) -- so identifyProduct can show each with its own
+// qualifiers, or join them, instead of silently dropping all but one.
 function allWeightClasses(text) {
+  const matches = [];
+  for (const m of text.matchAll(/\b(\d{2,3}(?:\/\d{2,3})?)\s*-?\s*kg\b/gi)) {
+    for (const part of m[1].split('/')) matches.push({ index: m.index, value: `${part}kg` });
+  }
+  if (/\brails?\b/i.test(text)) {
+    for (const m of text.matchAll(/\b(\d{2,3})\s*-?\s*lbs?\b/gi)) matches.push({ index: m.index, value: `${m[1]}R` });
+    for (const m of text.matchAll(/\b(\d{2,3})\s*-?\s*r\b/gi)) matches.push({ index: m.index, value: `${m[1]}R` });
+  }
+  matches.sort((a, b) => a.index - b.index);
   const out = [];
   const seen = new Set();
-  const add = (v) => { if (!seen.has(v)) { seen.add(v); out.push(v); } };
-  for (const m of text.matchAll(/\b(\d{2,3}(?:\/\d{2,3})?)\s*-?\s*kg\b/gi)) add(`${m[1]}kg`);
-  if (/\brails?\b/i.test(text)) {
-    for (const m of text.matchAll(/\b(\d{2,3})\s*-?\s*lbs?\b/gi)) add(`${m[1]}R`);
-    for (const m of text.matchAll(/\b(\d{2,3})\s*-?\s*r\b/gi)) add(`${m[1]}R`);
-  }
+  for (const { value } of matches) { if (!seen.has(value)) { seen.add(value); out.push(value); } }
   return out;
 }
 
@@ -513,13 +522,21 @@ function sleeperQualifier(text) {
 // material_descr ALONE -- category text trails after it in `text`, so an
 // end-of-string anchor against the combined string would never actually
 // land at IREPS's real truncation point.
+//
+// The unit itself turns up as "mtr(s)", "metre(s)" or "meter(s)" --
+// "mtr" alone used to be the only one matched, which silently missed
+// "below one meter long" entirely. "one" is also normalized to "1" first
+// (scoped to right before the unit word, so an unrelated "one" elsewhere
+// in the text is left alone) -- the only spelled-out number actually
+// seen in these lots so far.
+const LENGTH_UNIT_RE = 'mtrs?|met(?:er|re)s?';
 function lengthQualifier(materialDescr, text) {
-  const trimmed = text.trim();
-  let m = trimmed.match(/\b0*(\d+(?:\.\d+)?)\s*mtr\w*\s*(?:long\s*)?(?:and\s*above|&\s*above|and\s*more|or\s*more)\b/i);
+  const trimmed = text.replace(new RegExp(`\\bone\\b(\\s*(?:${LENGTH_UNIT_RE}))`, 'gi'), '1$1').trim();
+  let m = trimmed.match(new RegExp(`\\b0*(\\d+(?:\\.\\d+)?)\\s*(?:${LENGTH_UNIT_RE})\\s*(?:long\\s*)?(?:and\\s*above|&\\s*above|and\\s*more|or\\s*more)\\b`, 'i'));
   if (m) return `${m[1]} Mtr+`;
-  m = trimmed.match(/\babove\s*0*(\d+(?:\.\d+)?)\s*mtr/i);
+  m = trimmed.match(new RegExp(`\\babove\\s*0*(\\d+(?:\\.\\d+)?)\\s*(?:${LENGTH_UNIT_RE})`, 'i'));
   if (m) return `${m[1]} Mtr+`;
-  m = trimmed.match(/\b(?:below|less\s*than|under|up\s*to|upto)\s*0*(\d+(?:\.\d+)?)\s*mtr/i);
+  m = trimmed.match(new RegExp(`\\b(?:below|less\\s*than|under|up\\s*to|upto)\\s*0*(\\d+(?:\\.\\d+)?)\\s*(?:${LENGTH_UNIT_RE})`, 'i'));
   if (m) return `below ${m[1]} Mtr`;
   // IREPS's own list page truncates material_descr at a fixed length
   // (~50 chars), which regularly cuts the string right after "below/above
@@ -544,6 +561,20 @@ function baseProductLabel(text) {
   return '';
 }
 
+// A lot made up of rail FITTINGS -- point tongue/stock rail, check rail,
+// glued joint, SEJ (Switch Expansion Joint) stock/tongue, short attached
+// rail segments -- rather than plain straight rail sections. These show
+// up as a long itemized list mixing several different weight classes and
+// piece types at once (e.g. "1)90R POINT TONGUE RAIL..., 2)52KG GLUED
+// JOINT..., ... 19)52kg CMS XING..."), where neither a single weight
+// class nor a slash/&-joined mix of them actually describes what's in
+// the lot -- labeled as its own product instead of running the usual
+// weight+product+length logic on it.
+const ATTACHMENT_RAIL_RE = /\b(?:tongue\s*rail|stock\s*rail|check\s*rail|glued\s*joint|sej|attached\s*rail)\b/i;
+function isAttachmentRailLot(text) {
+  return /\brails?\b/i.test(text) && ATTACHMENT_RAIL_RE.test(text);
+}
+
 // A short, few-word, one-line summary of what a lot actually is, e.g.
 // "60kg Rail 1 Mtr+", "60kg Cut Rail below 1 Mtr" or "ST Sleeper" --
 // baseProductLabel's plain noun (Rail/Sleeper/Crossing/...) prefixed with
@@ -553,14 +584,19 @@ function baseProductLabel(text) {
 // in the text -- so a card can show what it is at a
 // glance without opening Details, not just a single generic word.
 //
-// A lot that mentions more than one weight class at once (e.g. "Rail 52
-// Kg ... (4 Stack), Rail 60 Kg ... (4 Stack) (2 items)") gets one
-// "weight product length" segment per class, joined with " & " --
-// "52kg Rail 1 Mtr+ & 60kg Rail 1 Mtr+" -- rather than silently
-// collapsing to just the first one mentioned.
+// A lot mentioning more than one weight class at once splits two ways:
+// explicitly itemized into several separately-counted pieces (e.g. "...
+// (2 items)") states each one's own length separately, even when (as
+// usually happens) it's the same value for both -- shown as one "weight
+// product length" segment per class, joined with " & ": "52kg Rail
+// 1 Mtr+ & 60kg Rail 1 Mtr+". Otherwise several classes mentioned
+// together in one phrase (e.g. "90R & 52/60 KG") share a single product
+// name and length qualifier instead -- shown as one slash-joined
+// "90R/52kg/60kg Rail below 1 Mtr".
 export function identifyProduct(materialDescr, category) {
   const text = `${materialDescr || ''} ${category || ''}`;
   if (!text.trim()) return '';
+  if (isAttachmentRailLot(text)) return 'Attachment Rails';
   const product = baseProductLabel(text);
   if (!product) return category || '';
   const weights = allWeightClasses(text);
@@ -568,7 +604,10 @@ export function identifyProduct(materialDescr, category) {
   const cut = /\brail\b/i.test(product) && /\bcut\b/i.test(text) ? 'Cut ' : '';
   const sleeperType = /\bsleeper\b/i.test(product) ? sleeperQualifier(text) : '';
   if (weights.length > 1) {
-    return weights.map(w => [w, cut.trim(), sleeperType, product, length].filter(Boolean).join(' ')).join(' & ');
+    if (/\(\s*\d+\s*items?\s*\)/i.test(text)) {
+      return weights.map(w => [w, cut.trim(), sleeperType, product, length].filter(Boolean).join(' ')).join(' & ');
+    }
+    return [weights.join('/'), cut.trim(), sleeperType, product, length].filter(Boolean).join(' ');
   }
   const parts = [weights[0] || '', cut.trim(), sleeperType, product, length].filter(Boolean);
   return parts.join(' ');
