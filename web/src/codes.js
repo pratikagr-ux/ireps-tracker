@@ -476,16 +476,25 @@ export function codesMatchingPlaceName(term) {
 // and "171R" isn't a real classification -- the "NNR" shorthand only
 // exists for rails.
 //
+// "BH" (Bull Head -- an older British rail profile, distinct from the
+// flat-bottom "R" section) is its own real classification too, e.g.
+// "RAILS 90 BH" -- NOT the same thing as "90R" even though both can be
+// "90" (confirmed live: a lot with both "LINEAR RAILS 90 BH - ... MT,
+// RAILS 90 R - ... MT" is two separate stacks of DIFFERENT rail profiles
+// at the same nominal weight, not one weight class mentioned twice) --
+// so it gets its own "NNBH" suffix rather than folding into "NNR".
+//
 // A lot can mention more than one weight class at once -- either several
 // separately-itemized ones ("Rail 52 Kg ..., Rail 60 Kg ... (2 items)")
 // or several mixed together in one phrase ("90R & 52/60 KG", where
 // "52/60" is one slash-joined mention of two distinct classes, not a
 // single "52/60kg" class of its own). Returns every distinct one found,
-// in the order it first appears in the text (collecting kg/lbs/"NNR"
-// matches separately and sorting by match position, since "90R" and
-// "52/60 KG" are found by two different passes below but need to come
-// out in reading order) -- so identifyProduct can show each with its own
-// qualifiers, or join them, instead of silently dropping all but one.
+// in the order it first appears in the text (collecting kg/lbs/"NNR"/
+// "NNBH" matches separately and sorting by match position, since e.g.
+// "90R" and "52/60 KG" are found by two different passes below but need
+// to come out in reading order) -- so identifyProduct can show each with
+// its own qualifiers, or join them, instead of silently dropping all but
+// one.
 function allWeightClasses(text) {
   const matches = [];
   for (const m of text.matchAll(/\b(\d{2,3}(?:\/\d{2,3})?)\s*-?\s*kg\b/gi)) {
@@ -494,6 +503,7 @@ function allWeightClasses(text) {
   if (/\brails?\b/i.test(text)) {
     for (const m of text.matchAll(/\b(\d{2,3})\s*-?\s*lbs?\b/gi)) matches.push({ index: m.index, value: `${m[1]}R` });
     for (const m of text.matchAll(/\b(\d{2,3})\s*-?\s*r\b/gi)) matches.push({ index: m.index, value: `${m[1]}R` });
+    for (const m of text.matchAll(/\b(\d{2,3})\s*-?\s*bh\b/gi)) matches.push({ index: m.index, value: `${m[1]}BH` });
   }
   matches.sort((a, b) => a.index - b.index);
   const out = [];
