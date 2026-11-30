@@ -10,7 +10,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { supabase } from './supabaseClient.js';
 import * as DB from './dataClient.js';
-import { describeLocation, describeRailway, decipherCustodian, custodianCityState, resolvePlace, nearestPopularCity, mapsUrl, distanceFromRaipurKm, CITY_CODES, identifyProduct } from './codes.js';
+import { describeLocation, describeRailway, decipherCustodian, custodianCityState, resolvePlace, nearestPopularCity, mapsUrl, distanceFromRaipurKm, CITY_CODES, identifyProduct, resolvePlaceCoords, kmBetween, LOCATION_KEYWORD_RADIUS_KM } from './codes.js';
 import { daysToAuction, formatDaysTo } from './dates.js';
 import './App.css';
 
@@ -241,6 +241,25 @@ function custodianLocation(row) {
 function withLocation(row) {
   const info = custodianLocationInfo(row);
   return { ...row, location: info.text, locationLat: info.lat, locationLon: info.lon };
+}
+
+// A location keyword ("Raipur") matches a lot either by plain substring
+// (the resolved Location text, or the raw scraped railway/depot/material
+// text, literally naming the place) or by straight-line proximity to the
+// keyword's resolved city centre (within LOCATION_KEYWORD_RADIUS_KM) --
+// unlike a material keyword, the point here is explicitly to also surface
+// a lot at some *other*, nearby place the user wouldn't have thought to
+// search by name. Requires withLocation to have already run (locationLat/
+// locationLon) -- true for every row in `lots` by the time this is used.
+function lotMatchesLocationKeyword(row, keyword) {
+  const needle = (keyword || '').trim().toLowerCase();
+  if (!needle) return false;
+  const haystacks = [row.location, row.material_descr, row.category, row.railway, row.depot];
+  if (haystacks.some(h => h && h.toLowerCase().includes(needle))) return true;
+  if (row.locationLat == null || row.locationLon == null) return false;
+  const target = resolvePlaceCoords(keyword);
+  if (!target) return false;
+  return kmBetween(row.locationLat, row.locationLon, target.lat, target.lon) <= LOCATION_KEYWORD_RADIUS_KM;
 }
 
 // Which of the user's saved keywords this lot actually matches -- the same
@@ -1521,6 +1540,9 @@ export default function App() {
   const [divisionFilters, setDivisionFilters] = useState(new Set());
   const [subDivisionFilters, setSubDivisionFilters] = useState(new Set());
   const [minWeightMt, setMinWeightMt] = useState(0); // 0 = no filter, else 50/100 (Metric Tonnes)
+  const [locationKeywords, setLocationKeywords] = useState(loadLocationKeywords);
+  const [selectedLocationKeywords, setSelectedLocationKeywords] = useState(new Set());
+  const [newLocationKeyword, setNewLocationKeyword] = useState('');
   const [selectedKeywordTabs, setSelectedKeywordTabs] = useState(new Set());
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -1712,8 +1734,12 @@ export default function App() {
   const visibleLots = useMemo(() => {
     let rows = subDivisionFilters.size ? withinDivision.filter(r => subDivisionFilters.has(subDivisionOf(r))) : withinDivision;
     if (minWeightMt) rows = rows.filter(r => { const mt = qtyInMt(r.qty_unit); return mt !== null && mt >= minWeightMt; });
+    // OR across every selected location keyword, same as the material
+    // keyword tabs -- matches a lot close to (or literally naming) ANY of
+    // the picked cities.
+    if (selectedLocationKeywords.size) rows = rows.filter(r => [...selectedLocationKeywords].some(kw => lotMatchesLocationKeyword(r, kw)));
     return rows;
-  }, [withinDivision, subDivisionFilters, minWeightMt]);
+  }, [withinDivision, subDivisionFilters, minWeightMt, selectedLocationKeywords]);
 
   const sourceColumns = columnsForSources(sourceFilters);
 
@@ -2636,6 +2662,63 @@ export default function App() {
           </div>
         )}
 
+        {/* Location keywords -- unlike the plain search box, these also
+            catch a lot at a *nearby* place (within LOCATION_KEYWORD_RADIUS_KM
+            of the typed city), not just one that literally names it; see
+            lotMatchesLocationKeyword above. Saved per-browser (localStorage),
+            not per-account -- this is pure client-side geo math over
+            whatever's already loaded, so there's nothing server-side to
+            sync. */}
+        <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span style={{ fontSize: 11, color: C.sub, fontWeight: 600 }}>Location:</span>
+          <form onSubmit={e => {
+            e.preventDefault();
+            const kw = newLocationKeyword.trim();
+            if (!kw || locationKeywords.some(k => k.toLowerCase() === kw.toLowerCase())) { setNewLocationKeyword(''); return; }
+            const next = [...locationKeywords, kw];
+            setLocationKeywords(next);
+            saveLocationKeywords(next);
+            setNewLocationKeyword('');
+          }} style={{ display: 'flex', gap: 4 }}>
+            <input value={newLocationKeyword} onChange={e => setNewLocationKeyword(e.target.value)} placeholder="Add a city…"
+              style={{ padding: '4px 8px', borderRadius: 999, border: `1px solid ${C.bdr}`, fontSize: 12, width: 110 }} />
+            <button type="submit" title={`Finds lots naming this city, or within ${LOCATION_KEYWORD_RADIUS_KM}km of it`}
+              style={{ padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, cursor: 'pointer', border: `1px dashed ${C.purple}`, background: '#fff', color: C.purple }}>
+              +
+            </button>
+          </form>
+          {locationKeywords.map(kw => {
+            const active = selectedLocationKeywords.has(kw);
+            const count = lots.filter(r => lotMatchesLocationKeyword(r, kw)).length;
+            return (
+              <span key={kw} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                <button onClick={() => toggleInSet(setSelectedLocationKeywords, kw)}
+                  title={`Within ${LOCATION_KEYWORD_RADIUS_KM}km of ${kw}, or naming it directly`}
+                  style={{
+                    padding: '5px 10px', borderRadius: '999px 0 0 999px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                    border: `1px solid ${active ? C.purple : C.bdr}`, borderRight: 'none',
+                    background: active ? `${C.purple}1a` : '#fff', color: active ? C.purple : C.txt,
+                  }}>
+                  {kw} ({count})
+                </button>
+                <button onClick={() => {
+                  const next = locationKeywords.filter(k => k !== kw);
+                  setLocationKeywords(next);
+                  saveLocationKeywords(next);
+                  setSelectedLocationKeywords(prev => { const n = new Set(prev); n.delete(kw); return n; });
+                }} title="Remove this location keyword"
+                  style={{
+                    padding: '5px 8px', borderRadius: '0 999px 999px 0', fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                    border: `1px solid ${active ? C.purple : C.bdr}`,
+                    background: active ? `${C.purple}1a` : '#fff', color: active ? C.purple : C.sub,
+                  }}>
+                  ×
+                </button>
+              </span>
+            );
+          })}
+        </div>
+
         <div className="filters-bar" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
           <input placeholder="Search keyword(s), comma-separated…" value={search} onChange={e => setSearch(e.target.value)}
             style={{ flex: 1, minWidth: 220, padding: '8px 10px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 13 }} />
@@ -3454,6 +3537,19 @@ function loadDashboardLocationFilters() {
 }
 function saveDashboardLocationFilters(set) {
   try { localStorage.setItem(DASHBOARD_LOCATION_FILTERS_KEY, JSON.stringify([...set])); } catch { /* ignore */ }
+}
+
+// ── Lots tab location keywords (per-browser, via localStorage) ─────────
+// Deliberately not a Supabase table like the material `keywords` -- the
+// matching itself (lotMatchesLocationKeyword, above) is client-side-only
+// geo math over whatever's already loaded, so there's no server-side
+// count/query that would benefit from syncing this across devices.
+const LOCATION_KEYWORDS_KEY = 'auctionTracker.locationKeywords';
+function loadLocationKeywords() {
+  try { const arr = JSON.parse(localStorage.getItem(LOCATION_KEYWORDS_KEY) || '[]'); return Array.isArray(arr) ? arr : []; } catch { return []; }
+}
+function saveLocationKeywords(list) {
+  try { localStorage.setItem(LOCATION_KEYWORDS_KEY, JSON.stringify(list)); } catch { /* ignore */ }
 }
 
 function ColumnPicker({ visible, onChange, columns = LOT_COLUMNS }) {

@@ -136,6 +136,45 @@ export function nearestPopularCity(lat, lon) {
   return best;
 }
 
+// Resolves a typed place name (a Lots-tab location keyword, e.g. "Raipur")
+// to a reference point -- POPULAR_CITIES's 42 hand-verified major cities
+// first (exact name match, then substring, e.g. "Raipur" also catching
+// "Thiruvananthapuram" if it were typed as "puram" -- unlikely in
+// practice but consistent with how codesMatchingPlaceName treats a typed
+// term elsewhere), falling back to the ~8,660-station STATION_CODES
+// dataset for anywhere smaller, preferring the shortest matching station
+// name so "Raipur" doesn't resolve to some differently-named station that
+// merely contains the word somewhere in a longer name.
+export function resolvePlaceCoords(term) {
+  const needle = (term || '').trim().toLowerCase();
+  if (!needle) return null;
+  const exact = POPULAR_CITIES.find(([name]) => name.toLowerCase() === needle);
+  if (exact) return { lat: exact[1], lon: exact[2] };
+  const partial = POPULAR_CITIES.find(([name]) => name.toLowerCase().includes(needle));
+  if (partial) return { lat: partial[1], lon: partial[2] };
+  let best = null;
+  for (const [name, , lat, lon] of Object.values(STATION_CODES)) {
+    if (lat == null || lon == null) continue;
+    const lname = name.toLowerCase();
+    if (lname === needle || lname.startsWith(`${needle} `)) {
+      if (!best || name.length < best.name.length) best = { name, lat, lon };
+    }
+  }
+  return best;
+}
+
+// Great-circle km between two points, exported so the Lots tab's
+// location-keyword filter (App.jsx) doesn't need its own copy of this.
+export function kmBetween(lat1, lon1, lat2, lon2) {
+  return haversineKm(lat1, lon1, lat2, lon2);
+}
+
+// How far from a location keyword's resolved city centre a lot still
+// counts as "close to that city" -- the whole point of a location
+// keyword (vs. the plain search box) is to also catch a *different*,
+// nearby place the user wouldn't have thought to search by name.
+export const LOCATION_KEYWORD_RADIUS_KM = 100;
+
 // Fixed reference point (Hirapur, a locality in northern Raipur) for the
 // Google Maps link's directions origin and the Location column's "~N km
 // from Raipur" hint. Approximate (~21.27, 81.58) -- no authoritative
@@ -391,6 +430,14 @@ export function codesMatchingPlaceName(term) {
     if (fullName.toLowerCase().includes(needle) || location.toLowerCase().includes(needle)) codes.add(code);
   }
   for (const [code, [name, state]] of Object.entries(STATION_CODES)) {
+    // 1-2 letter codes (314 of them in this community dataset, e.g. "R" for
+    // "Raipur Jn") are too short to mean anything as a standalone token --
+    // Custodian/depot codes are full of unrelated 1-2 letter segments
+    // ("...-R.YD-KGP" = "Running Yard, Kharagpur", nothing to do with
+    // Raipur) that the \m..\M word-boundary match in dataClient.js's
+    // searchTermExpr would otherwise false-positive on. Real division/city
+    // codes (CITY_CODES, RAILWAY_LOCATIONS, above) are always >=3 already.
+    if (code.length < 3) continue;
     if ((name && name.toLowerCase().includes(needle)) || (state && state.toLowerCase().includes(needle))) codes.add(code);
     if (codes.size > 40) break;
   }
