@@ -1704,19 +1704,16 @@ export default function App() {
     return rows;
   }, [upcomingKeywordMatches, dashboardLocationFilters, keywords, selectedDashboardKeywordChips]);
 
-  // Per-chip counts for the shared New-lots/Upcoming keyword filter --
-  // how many rows across BOTH lists (deduped by lot_no) that keyword
-  // alone would match, so the chips give a useful hint regardless of
-  // which of the two differently-scoped lists you're actually looking at.
-  const dashboardKeywordChipCounts = useMemo(() => {
-    const unioned = new Map();
-    for (const r of newKeywordMatches) unioned.set(r.lot_no, r);
-    for (const r of upcomingKeywordMatches) unioned.set(r.lot_no, r);
-    const rows = [...unioned.values()];
+  // How many of the "New lots" are new-since-last-scan matches for each
+  // saved keyword -- the "+N new" badge on that keyword's card in the
+  // dashboard's own "Keyword matches" section below (its total count
+  // comes from keywordSourceCounts instead, same server-wide figure the
+  // Keyword Watch tab and the Lots tab's Keyword row already use).
+  const dashboardKeywordNewCounts = useMemo(() => {
     const counts = {};
-    for (const k of keywords) counts[k.keyword] = rows.filter(r => matchingKeywordsFor(r, [k]).length).length;
+    for (const k of keywords) counts[k.keyword] = newKeywordMatches.filter(r => matchingKeywordsFor(r, [k]).length).length;
     return counts;
-  }, [newKeywordMatches, upcomingKeywordMatches, keywords]);
+  }, [newKeywordMatches, keywords]);
 
   // Keyword Watch: for each saved keyword, how many matches it has in each
   // source -- computed client-side over the already-fetched (OR'd-together)
@@ -2375,33 +2372,53 @@ export default function App() {
           })}
         </div>
 
-        {/* Shared keyword-chip filter for both lists below -- multi-select/
-            OR, same semantics as the Lots tab's own Keyword row. One
-            control rather than two since both sections are just different
-            slices (new-this-scan / next-7-days) of the same keywordMatches. */}
-        {keywords.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ fontSize: 11, color: C.sub, fontWeight: 600 }}>Keyword filter (New lots + Upcoming):</span>
+        {/* A bigger, dedicated section -- one card per saved keyword, its
+            real total (keywordSourceCounts, the same server-wide figure
+            the Keyword Watch tab and the Lots tab's Keyword row use, not
+            just whatever's in the two lists below) plus a "+N new" badge
+            and its per-source breakdown. Doubles as the filter for the
+            "New lots"/"Upcoming" lists below -- multi-select/OR, same as
+            the Lots tab's own Keyword row -- so setting it once filters
+            both rather than needing a separate control for each. */}
+        <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>Keyword matches</h2>
+        <div style={{ fontSize: 12, color: C.sub, marginBottom: 10 }}>
+          Active lots matching each saved keyword, across every source. Click one (or several) to filter the lists below.
+        </div>
+        {!keywords.length ? (
+          <div style={{ fontSize: 12.5, color: C.sub, marginBottom: 26 }}>No saved keywords yet — add some on the Keyword Watch tab.</div>
+        ) : (
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 26 }}>
             <button onClick={() => setSelectedDashboardKeywordChips(new Set())}
               style={{
-                padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                textAlign: 'left', padding: '10px 16px', borderRadius: 10, minWidth: 110, cursor: 'pointer',
                 border: `1px solid ${!selectedDashboardKeywordChips.size ? C.amber : C.bdr}`,
-                background: !selectedDashboardKeywordChips.size ? `${C.amber}1a` : '#fff',
-                color: !selectedDashboardKeywordChips.size ? C.amber : C.txt,
+                background: !selectedDashboardKeywordChips.size ? `${C.amber}1a` : C.surf,
+                boxShadow: '0 1px 3px rgba(15,23,42,0.05)',
               }}>
-              All
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: !selectedDashboardKeywordChips.size ? C.amber : C.txt }}>All keywords</div>
+              <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{keywordMatches.length}</div>
             </button>
             {keywords.map(k => {
+              const bySource = keywordSourceCounts[k.keyword] || {};
+              const total = Object.values(bySource).reduce((a, b) => a + b, 0);
+              const newCount = dashboardKeywordNewCounts[k.keyword] || 0;
               const isActive = selectedDashboardKeywordChips.has(k.keyword);
+              const breakdown = Object.entries(bySource).map(([s, n]) => `${s} ${n}`).join(' · ');
               return (
                 <button key={k.id} onClick={() => toggleInSet(setSelectedDashboardKeywordChips, k.keyword)}
+                  title={breakdown || 'No active matches'}
                   style={{
-                    padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                    textAlign: 'left', padding: '10px 16px', borderRadius: 10, minWidth: 130, cursor: 'pointer',
                     border: `1px solid ${isActive ? C.amber : C.bdr}`,
-                    background: isActive ? `${C.amber}1a` : '#fff',
-                    color: isActive ? C.amber : C.txt,
+                    background: isActive ? `${C.amber}1a` : C.surf,
+                    boxShadow: '0 1px 3px rgba(15,23,42,0.05)',
                   }}>
-                  {k.keyword} ({dashboardKeywordChipCounts[k.keyword] || 0})
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: isActive ? C.amber : C.txt }}>{k.keyword}</div>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 2 }}>
+                    <span style={{ fontSize: 20, fontWeight: 800 }}>{total}</span>
+                    {newCount > 0 && <span style={{ fontSize: 11.5, fontWeight: 700, color: C.green }}>+{newCount} new</span>}
+                  </div>
+                  {breakdown && <div style={{ fontSize: 10.5, color: C.sub, marginTop: 3 }}>{breakdown}</div>}
                 </button>
               );
             })}
