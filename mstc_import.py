@@ -294,22 +294,14 @@ def push_scan_summary(base_url: str, headers: dict, started_at: str, finished_at
         resp.raise_for_status()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("rows_file")
-    parser.add_argument("--limit", type=int, default=None, help="Only process the first N rows (for testing)")
-    args = parser.parse_args()
-
-    rows_raw = json.loads(Path(args.rows_file).read_text())
-    if args.limit is not None:
-        rows_raw = rows_raw[:args.limit]
+def run_import(base_url: str, headers: dict, rows_raw: list[dict]) -> None:
+    """Does the actual upsert given already-extracted search-result rows --
+    the part both mstc_import.py's file-based CLI and mstc_sync.py's
+    interactive browser flow share. `rows_raw` is the same shape either
+    way (see this module's docstring)."""
     if not rows_raw:
-        print("No rows in input file -- nothing to do.", file=sys.stderr)
+        print("No rows given -- nothing to do.", file=sys.stderr)
         return
-
-    env = load_env()
-    base_url = env["SUPABASE_URL"].rstrip("/")
-    headers = rest_headers(env["SUPABASE_SERVICE_ROLE_KEY"])
 
     started_at = datetime.now(timezone.utc).isoformat()
     existing = fetch_existing_mstc_lots(base_url, headers)
@@ -400,6 +392,22 @@ def main():
         "expired_count": tally.get("expired", 0) + len(stale),
     }
     push_scan_summary(base_url, headers, started_at, finished_at, summary)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("rows_file")
+    parser.add_argument("--limit", type=int, default=None, help="Only process the first N rows (for testing)")
+    args = parser.parse_args()
+
+    rows_raw = json.loads(Path(args.rows_file).read_text())
+    if args.limit is not None:
+        rows_raw = rows_raw[:args.limit]
+
+    env = load_env()
+    base_url = env["SUPABASE_URL"].rstrip("/")
+    headers = rest_headers(env["SUPABASE_SERVICE_ROLE_KEY"])
+    run_import(base_url, headers, rows_raw)
 
 
 if __name__ == "__main__":
