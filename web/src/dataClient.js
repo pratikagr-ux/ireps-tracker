@@ -43,10 +43,18 @@ function excludeTestRailways(q) {
 }
 
 // Builds the PostgREST or() expression for one saved keyword: every
-// space-separated word of it must appear *somewhere* in material_descr or
-// category -- not necessarily as one contiguous phrase, and not
-// necessarily both in the same column -- since IREPS's own wording order
-// varies ("RAIL 52KG" vs "52KG RAIL") and a word can land in either field.
+// space-separated word of it must appear *somewhere* in material_descr,
+// category, or -- for a TMS lot, whose material_descr is just boilerplate
+// ("As per TMS lot details given.") -- the real per-item breakdown text
+// (detail->>"TMS Items", a JSON-stringified array; a plain substring
+// ilike against its raw text still finds a word that appears in any
+// item's own description, e.g. "rail", without needing to parse it) --
+// not necessarily as one contiguous phrase, and not necessarily all in
+// the same column -- since IREPS's own wording order varies ("RAIL 52KG"
+// vs "52KG RAIL") and a word can land in any of them. Without this, a
+// TMS lot could never match any keyword server-side even though the Lots
+// tab's own client-side matching (matchingKeywordsFor, App.jsx) already
+// sees its real content via materialDescrOf.
 // A one-word keyword is just that word, same as before. Multiple keywords'
 // expressions are joined with a plain comma (PostgREST or-of-or), matching
 // a lot that satisfies any one of them.
@@ -54,8 +62,9 @@ function keywordExpr(keyword) {
   const esc = (s) => s.replace(/[%,()]/g, '');
   const words = keyword.trim().split(/\s+/).map(esc).filter(Boolean);
   if (!words.length) return null;
-  if (words.length === 1) return `material_descr.ilike.%${words[0]}%,category.ilike.%${words[0]}%`;
-  return `and(${words.map(w => `or(material_descr.ilike.%${w}%,category.ilike.%${w}%)`).join(',')})`;
+  const termFor = (w) => `material_descr.ilike.%${w}%,category.ilike.%${w}%,detail->>"TMS Items".ilike.%${w}%`;
+  if (words.length === 1) return termFor(words[0]);
+  return `and(${words.map(w => `or(${termFor(w)})`).join(',')})`;
 }
 function keywordsOrExpr(keywords) {
   return keywords.map(keywordExpr).filter(Boolean).join(',');
@@ -87,6 +96,11 @@ function searchTermExpr(term) {
     `lot_no.ilike.%${t}%`, `material_descr.ilike.%${t}%`,
     `railway.ilike.%${t}%`, `depot.ilike.%${t}%`,
     `detail->>Custodian.ilike.%${t}%`, `detail->>Location.ilike.%${t}%`, `detail->>State.ilike.%${t}%`,
+    // Same TMS-lot gap as keywordExpr above -- a TMS lot's material_descr
+    // is just boilerplate, so without this, searching "rail" would never
+    // find one even though its real content (the per-item breakdown)
+    // genuinely mentions it.
+    `detail->>"TMS Items".ilike.%${t}%`,
   ];
   for (const code of codesMatchingPlaceName(term)) {
     const pat = `\\m${reEscape(esc(code))}\\M`;
