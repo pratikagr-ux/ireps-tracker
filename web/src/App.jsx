@@ -1831,7 +1831,16 @@ export default function App() {
   // reference every time (even with identical content), which changed
   // loadLots's identity, which re-ran that same effect -- an infinite
   // "Loading…"/"Refresh" flicker with no actual filter change involved.
+  // Guards against a slower, now-stale request landing after a newer one
+  // (e.g. quickly toggling Source then a keyword tab fires two overlapping
+  // loadLots() calls) -- without this, whichever happened to resolve LAST
+  // wins, not whichever matches the CURRENT filters, so the list/counts
+  // could end up showing a combination that doesn't match anything
+  // selected on screen until the next load happened to overwrite it. This
+  // was the "counts get stuck/wrong, needs a refresh" symptom.
+  const loadLotsSeqRef = useRef(0);
   const loadLots = useCallback(async () => {
+    const seq = ++loadLotsSeqRef.current;
     setLoading(true); setErr('');
     try {
       const filterArgs = { search: debouncedSearch, category, changeTag, anyKeywords: [...selectedKeywordTabs] };
@@ -1841,6 +1850,7 @@ export default function App() {
         DB.fetchSourceCounts({ ...filterArgs, status }),
         DB.fetchStatusCounts({ ...filterArgs, sources: [...sourceFilters] }),
       ]);
+      if (seq !== loadLotsSeqRef.current) return; // a newer call already landed -- discard this stale one
       // The scan that marks a lot expired runs once a day -- in the hours
       // between an auction's own date/time passing and that next run, it's
       // still status='active' in the DB. Rather than show it as "active"
@@ -1856,9 +1866,9 @@ export default function App() {
       setSourceCounts(srcCounts);
       setStatusCounts(stCounts);
     } catch (e) {
-      setErr(e.message || String(e));
+      if (seq === loadLotsSeqRef.current) setErr(e.message || String(e));
     } finally {
-      setLoading(false);
+      if (seq === loadLotsSeqRef.current) setLoading(false);
     }
   }, [debouncedSearch, category, changeTag, status, sourceFilters, selectedKeywordTabs]);
 
@@ -1868,18 +1878,26 @@ export default function App() {
   // all re-run loadLots) don't needlessly re-run this too.
   useEffect(() => {
     if (!session) return;
-    DB.fetchCategoryCounts([...sourceFilters]).then(setCategoryCounts).catch(e => setErr(e.message || String(e)));
+    let cancelled = false;
+    DB.fetchCategoryCounts([...sourceFilters]).then(counts => { if (!cancelled) setCategoryCounts(counts); }).catch(e => { if (!cancelled) setErr(e.message || String(e)); });
+    return () => { cancelled = true; };
   }, [sessionUserId, sourceFilters]);
 
-  // Reset the Division/Sub-Division drill-down the moment an upstream
-  // filter changes (synchronously, in the same render) -- not from
-  // loadLots's own completion, which could otherwise race a division
-  // click made while an earlier fetch (e.g. from switching Source) was
-  // still in flight and wipe it out moments after the user made it.
+  // Reset the Division/Sub-Division drill-down only when Source changes --
+  // that's the one upstream filter that actually changes what a division
+  // NAME even means (IREPS railway zone vs MSTC city vs Matex org), so a
+  // previously-picked one could otherwise silently collide with an
+  // unrelated same-named division under the new source. Search/category/
+  // changeTag/status/keyword-tab changes only narrow which rows exist --
+  // they don't change what divisionOf(row) means -- so a Division/Keyword
+  // selection made in either order now both stay in effect together,
+  // rather than picking a keyword wiping out whatever Division was picked
+  // first. Still synchronous (not from loadLots's own completion), so it
+  // can't race a division click made while an earlier fetch was in flight.
   useEffect(() => {
     setDivisionFilters(new Set());
     setSubDivisionFilters(new Set());
-  }, [sourceFilters, search, category, changeTag, status, selectedKeywordTabs]);
+  }, [sourceFilters]);
 
   const loadMaterialSummary = useCallback(async () => {
     setSummaryLoading(true); setSummaryErr('');
@@ -1991,9 +2009,11 @@ export default function App() {
 
   useEffect(() => {
     if (!session || !keywords.length) { setKeywordMatches([]); return; }
+    let cancelled = false;
     DB.fetchKeywordMatches(keywords.map(k => k.keyword))
-      .then(rows => setKeywordMatches(rows.map(withLocation)))
-      .catch(e => setErr(e.message || String(e)));
+      .then(rows => { if (!cancelled) setKeywordMatches(rows.map(withLocation)); })
+      .catch(e => { if (!cancelled) setErr(e.message || String(e)); });
+    return () => { cancelled = true; };
   }, [sessionUserId, keywords]);
 
   if (!supabase) {
