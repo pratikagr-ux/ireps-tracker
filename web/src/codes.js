@@ -275,7 +275,21 @@ export function decipherCustodian(custodian) {
 // its own -- is Jhund). Add to this as more turn up; CUSTODIAN_
 // ABBREVIATIONS below covers the department/role-abbreviation half of
 // the same problem.
-const NON_PLACE_WORDS = new Set(['NEW', 'OLD', 'JN']);
+//
+// The rest of this set (AND/AT/TO/AS/BY/ON/BE/DO/GO/MY/ALL/BUT/CAN/HAS/
+// HAD/ARE/HIS/PER/NIL/THE/LOT) are plain English words that turned up the
+// same way -- confirmed live: lot 24120926II's Custodian "SSE C and W
+// GONDIA" (a real Gondia, Maharashtra depot) resolved to "Andampaliam,
+// Tamil Nadu" because the filler word "and" is ALSO the real code for
+// Andampaliam station, the first token in that string any code table
+// recognized. Checked every ordinary English stopword/connector plausible
+// in a free-text Custodian/depot string against STATION_CODES; these are
+// the ones that actually collide.
+const NON_PLACE_WORDS = new Set([
+  'NEW', 'OLD', 'JN',
+  'AND', 'AT', 'TO', 'AS', 'BY', 'ON', 'BE', 'DO', 'GO', 'MY', 'ALL', 'BUT',
+  'CAN', 'HAS', 'HAD', 'ARE', 'HIS', 'PER', 'NIL', 'THE', 'LOT',
+]);
 
 // Returns {name, state, lat, lon} (lat/lon null when unknown) or null.
 function lookupCode(key) {
