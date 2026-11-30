@@ -331,22 +331,39 @@ def fetch_lots_needing_detail(base_url: str, headers: dict) -> list[dict]:
     empty in some earlier run (push_lot_detail below used to write `{}` on
     any failed/empty parse, which made that lot look "already handled" and
     permanently skipped it from then on) still needs a retry, not to be
-    silently stuck with no Custodian/Location forever."""
-    resp = call_with_retry(
-        requests.get,
-        f"{base_url}/rest/v1/lots",
-        headers=headers,
-        params={
-            "select": "lot_no,lot_id",
-            "status": "eq.active",
-            "source": "eq.IREPS",
-            "or": "(detail.is.null,detail.eq.{},change_tag.in.(new,updated))",
-            "limit": "5000",
-        },
-        timeout=60,
-    )
-    resp.raise_for_status()
-    return [{"lot_no": r["lot_no"], "lot_id": r["lot_id"]} for r in resp.json() if r.get("lot_id")]
+    silently stuck with no Custodian/Location forever.
+
+    Paginates via the Range header rather than trusting the `limit` query
+    param alone -- PostgREST enforces its own server-side max-rows cap
+    (1000 on this project) that silently truncates any `limit` above it,
+    which left over half the active IREPS lots permanently stuck with no
+    detail once the backlog passed 1000: every run re-fetched the same
+    first 1000 (in whatever order Postgres happened to return them) and
+    never reached the rest."""
+    page_size = 1000
+    out: list[dict] = []
+    offset = 0
+    while True:
+        resp = call_with_retry(
+            requests.get,
+            f"{base_url}/rest/v1/lots",
+            headers={**headers, "Range": f"{offset}-{offset + page_size - 1}"},
+            params={
+                "select": "lot_no,lot_id",
+                "status": "eq.active",
+                "source": "eq.IREPS",
+                "or": "(detail.is.null,detail.eq.{},change_tag.in.(new,updated))",
+                "order": "lot_no",
+            },
+            timeout=60,
+        )
+        resp.raise_for_status()
+        rows = resp.json()
+        out.extend({"lot_no": r["lot_no"], "lot_id": r["lot_id"]} for r in rows if r.get("lot_id"))
+        if len(rows) < page_size:
+            break
+        offset += page_size
+    return out
 
 
 def push_lot_detail(base_url: str, headers: dict, max_detail: int | None) -> None:
