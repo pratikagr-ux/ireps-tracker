@@ -18,10 +18,14 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      # --max-detail caps catalogue-detail fetches per run so a big backlog
-      # (e.g. right after widening detail sync to all active lots) backfills
-      # gradually over several days instead of one very long/slow run.
-      - run: python autoscan.py --max-detail 800
+      # --max-detail caps catalogue-detail fetches per run. 800/day was too
+      # low to ever catch up once detail sync was widened to all active
+      # lots (~3100 of them) -- 1600+ sat permanently unsynced since the
+      # daily backlog of new/changed lots outpaced the cap. Each fetch here
+      # takes well under 1s with no rate-limit pushback from IREPS even at
+      # 800 in a row, so there's no cost to clearing the whole thing in one
+      # run; 3000 covers the current backlog plus a day's churn.
+      - run: python autoscan.py --max-detail 3000
         env:
           # service_role key -- bypasses RLS, used only here (never in the
           # client bundle). Set as a repo secret (Settings -> Secrets and
