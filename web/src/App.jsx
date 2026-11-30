@@ -1554,6 +1554,7 @@ export default function App() {
   const [changeTag, setChangeTag] = useState('');
   const [selected, setSelected] = useState(new Set());
   const [selectedWatch, setSelectedWatch] = useState(new Set());
+  const [watchlistStatus, setWatchlistStatus] = useState('upcoming'); // 'upcoming' | 'expired' | '' (all)
   const [visibleCols, setVisibleCols] = useState(loadVisibleCols);
   const [navCollapsed, setNavCollapsed] = useState(loadNavCollapsed);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
@@ -1636,6 +1637,21 @@ export default function App() {
     }
     return Object.entries(byCategory).sort((a, b) => a[0].localeCompare(b[0]));
   }, [bookmarks, externalLots]);
+
+  // Watchlist: "Upcoming"/"Expired"/"All" filter, same Active/Expired/All
+  // convention the Lots tab uses -- a watchlisted lot's own `status`
+  // column can lag a day behind its actual auction date (the daily scan
+  // that flips it to 'expired' hasn't run yet), so this corrects for that
+  // client-side exactly like the Lots tab's Active view already does,
+  // rather than trusting `status` alone.
+  const visibleBookmarks = useMemo(() => {
+    if (!watchlistStatus) return bookmarks;
+    return bookmarks.filter(b => {
+      const d = daysToAuction(b.next_auction);
+      const expired = d !== null ? d < 0 : b.status === 'expired';
+      return watchlistStatus === 'expired' ? expired : !expired;
+    });
+  }, [bookmarks, watchlistStatus]);
 
   // Dashboard: new lots (this scan) that match a saved keyword of interest.
   const newKeywordMatches = useMemo(
@@ -3058,23 +3074,43 @@ export default function App() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, margin: '0 0 10px' }}>
           <h2 style={{ fontSize: 15, margin: 0 }}>Watchlist ({bookmarks.length})</h2>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button disabled={!selectedWatch.size} onClick={() => printRows('Selected Watchlist Lots', WATCHLIST_PRINT_COLUMNS, bookmarks.filter(b => selectedWatch.has(b.lot_no)))}
+            <button disabled={!selectedWatch.size} onClick={() => printRows('Selected Watchlist Lots', WATCHLIST_PRINT_COLUMNS, visibleBookmarks.filter(b => selectedWatch.has(b.lot_no)))}
               style={{ padding: '8px 16px', borderRadius: 6, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 13, cursor: selectedWatch.size ? 'pointer' : 'default', opacity: selectedWatch.size ? 1 : 0.5 }}>
               Print selected ({selectedWatch.size})
             </button>
-            <button disabled={!bookmarks.length} onClick={() => printRows('Watchlist', WATCHLIST_PRINT_COLUMNS, bookmarks)}
-              style={{ padding: '8px 16px', borderRadius: 6, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 13, cursor: bookmarks.length ? 'pointer' : 'default', opacity: bookmarks.length ? 1 : 0.5 }}>
-              Print all ({bookmarks.length})
+            <button disabled={!visibleBookmarks.length} onClick={() => printRows('Watchlist', WATCHLIST_PRINT_COLUMNS, visibleBookmarks)}
+              style={{ padding: '8px 16px', borderRadius: 6, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 13, cursor: visibleBookmarks.length ? 'pointer' : 'default', opacity: visibleBookmarks.length ? 1 : 0.5 }}>
+              Print all ({visibleBookmarks.length})
             </button>
           </div>
+        </div>
+        <div style={{ display: 'flex', gap: 4, marginBottom: 14 }}>
+          {[{ id: 'upcoming', label: 'Upcoming' }, { id: 'expired', label: 'Expired' }, { id: '', label: 'All' }].map(s => {
+            const active = watchlistStatus === s.id;
+            const count = s.id === '' ? bookmarks.length : bookmarks.filter(b => {
+              const d = daysToAuction(b.next_auction);
+              const expired = d !== null ? d < 0 : b.status === 'expired';
+              return s.id === 'expired' ? expired : !expired;
+            }).length;
+            return (
+              <button key={s.id || 'all-watch-status'} onClick={() => setWatchlistStatus(s.id)}
+                style={{
+                  padding: '8px 12px', borderRadius: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                  border: `1px solid ${active ? C.blue : C.bdr}`,
+                  background: active ? C.blue : '#fff', color: active ? '#fff' : C.txt,
+                }}>
+                {s.label} ({count})
+              </button>
+            );
+          })}
         </div>
         <div className="desktop-only" style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', overflow: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
             <thead>
               <tr style={{ background: '#fafafa', textAlign: 'left' }}>
                 <th style={th}>
-                  <input type="checkbox" checked={bookmarks.length > 0 && selectedWatch.size === bookmarks.length}
-                    onChange={() => setSelectedWatch(s => s.size === bookmarks.length ? new Set() : new Set(bookmarks.map(b => b.lot_no)))} />
+                  <input type="checkbox" checked={visibleBookmarks.length > 0 && selectedWatch.size === visibleBookmarks.length}
+                    onChange={() => setSelectedWatch(s => s.size === visibleBookmarks.length ? new Set() : new Set(visibleBookmarks.map(b => b.lot_no)))} />
                 </th>
                 <th style={th}>Source</th><th style={th}>Railway</th><th style={th}>Depot</th><th style={th}>Lot No</th>
                 <th style={th}>Location</th><th style={th}>Qty/Unit</th><th style={th}>Category</th>
@@ -3084,26 +3120,26 @@ export default function App() {
               </tr>
             </thead>
             <tbody>
-              {bookmarks.map(row => (
+              {visibleBookmarks.map(row => (
                 <WatchlistRow key={row.lot_no} row={row}
                   selected={selectedWatch.has(row.lot_no)}
                   onToggleSelect={() => setSelectedWatch(s => { const n = new Set(s); n.has(row.lot_no) ? n.delete(row.lot_no) : n.add(row.lot_no); return n; })}
                   onRemove={() => toggleBookmark(row.lot_no)} onDetails={() => setDetailLot(row)} onEdit={() => setEditWatchRow(row)} keywords={keywords}
                   onAward={() => setEditAward({ source: 'IREPS', lot_no: row.lot_no, title: materialDescrOf(row), location: row.location, category: row.category, qty_unit: row.qty_unit, sold_rate: row.sold_rate })} />
               ))}
-              {!bookmarks.length && <tr><td colSpan={15} style={{ ...td, textAlign: 'center', color: C.sub }}>Nothing on your watchlist yet — star a lot above.</td></tr>}
+              {!visibleBookmarks.length && <tr><td colSpan={15} style={{ ...td, textAlign: 'center', color: C.sub }}>{bookmarks.length ? 'No watchlist lots match this filter.' : 'Nothing on your watchlist yet — star a lot above.'}</td></tr>}
             </tbody>
           </table>
         </div>
         <div className="mobile-only">
-          {bookmarks.map(row => (
+          {visibleBookmarks.map(row => (
             <MobileWatchlistCard key={row.lot_no} row={row} keywords={keywords}
               selected={selectedWatch.has(row.lot_no)}
               onToggleSelect={() => setSelectedWatch(s => { const n = new Set(s); n.has(row.lot_no) ? n.delete(row.lot_no) : n.add(row.lot_no); return n; })}
               onRemove={() => toggleBookmark(row.lot_no)} onDetails={() => setDetailLot(row)} onEdit={() => setEditWatchRow(row)}
               onAward={() => setEditAward({ source: 'IREPS', lot_no: row.lot_no, title: materialDescrOf(row), location: row.location, category: row.category, qty_unit: row.qty_unit, sold_rate: row.sold_rate })} />
           ))}
-          {!bookmarks.length && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>Nothing on your watchlist yet — star a lot above.</div>}
+          {!visibleBookmarks.length && <div style={{ padding: 14, textAlign: 'center', color: C.sub, fontSize: 12.5 }}>{bookmarks.length ? 'No watchlist lots match this filter.' : 'Nothing on your watchlist yet — star a lot above.'}</div>}
         </div>
       </>)}
 
