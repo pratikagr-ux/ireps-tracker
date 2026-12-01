@@ -40,7 +40,14 @@ export const RAILWAY_LOCATIONS = {
   'WESTERN RLY': ['Western Railway', 'Mumbai (Churchgate), Maharashtra'],
 };
 
-export const DEPOT_ABBREVIATIONS = { 'GSD': 'General Stores Depot' };
+export const DEPOT_ABBREVIATIONS = {
+  'GSD': 'General Stores Depot',
+  // Workshop/production-unit codes that turn up in the "Railway Unit/
+  // Depot" field (e.g. "CRW-HRT-STORES") -- used by resolveDepotFacility
+  // below as a location fallback when a lot's Custodian field alone
+  // doesn't resolve to a place (e.g. a bare "DMS Scrap" custodian).
+  'CRW': 'Carriage Repair Workshop',
+};
 
 // Standard 3-letter Indian Railways / MSTC division-city codes, as used in
 // IREPS's own "Custodian" field (e.g. "DMS-MISC-AMV-LKO") and in MSTC's
@@ -293,7 +300,7 @@ const NON_PLACE_WORDS = new Set([
 
 // Returns {name, state, lat, lon} (lat/lon null when unknown) or null.
 function lookupCode(key) {
-  if (CUSTODIAN_ABBREVIATIONS[key] || NON_PLACE_WORDS.has(key)) return null;
+  if (CUSTODIAN_ABBREVIATIONS[key] || DEPOT_ABBREVIATIONS[key] || NON_PLACE_WORDS.has(key)) return null;
   const city = CITY_CODES[key];
   if (city) {
     const [lat, lon] = CITY_COORDS[city] || [];
@@ -347,6 +354,26 @@ export function resolvePlace(custodian) {
     }
   }
   return null;
+}
+
+// A fallback location for when a lot's Custodian field doesn't name any
+// place at all (e.g. a bare "DMS Scrap" -- Divisional Materials Section,
+// no city/depot token in it to resolve) -- the "Railway Unit/Depot" field
+// often does, even then (e.g. "CRW-HRT-STORES": CRW = Carriage Repair
+// Workshop, HRT = Harnaut). Combines the recognized production-unit
+// abbreviation with whichever other token resolves to a real place --
+// "Carriage Repair Workshop, Harnaut" -- rather than resolvePlace's own
+// "Harnaut, Bihar" (the unit name already identifies it more specifically
+// than the state would). Falls back to just the unit name, just the place,
+// or null if neither is found.
+export function resolveDepotFacility(depot) {
+  const raw = (depot || '').trim();
+  if (!raw) return null;
+  const tokens = raw.split(/[\s\-/]+/).filter(Boolean);
+  const unit = tokens.map(t => DEPOT_ABBREVIATIONS[t.toUpperCase()]).find(Boolean);
+  const place = resolvePlace(raw);
+  if (!place) return unit ? { text: unit, lat: null, lon: null } : null;
+  return { ...place, text: unit ? `${unit}, ${place.name}` : place.text };
 }
 
 export function custodianCityState(custodian) {

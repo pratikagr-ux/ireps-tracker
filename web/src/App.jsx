@@ -10,7 +10,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { supabase } from './supabaseClient.js';
 import * as DB from './dataClient.js';
-import { describeLocation, describeRailway, decipherCustodian, custodianCityState, resolvePlace, nearestPopularCity, mapsUrl, distanceFromRaipurKm, CITY_CODES, identifyProduct, resolvePlaceCoords, kmBetween, LOCATION_KEYWORD_RADIUS_KM } from './codes.js';
+import { describeLocation, describeRailway, decipherCustodian, custodianCityState, resolvePlace, resolveDepotFacility, nearestPopularCity, mapsUrl, distanceFromRaipurKm, CITY_CODES, CITY_STATES, identifyProduct, resolvePlaceCoords, kmBetween, LOCATION_KEYWORD_RADIUS_KM } from './codes.js';
 import { daysToAuction, formatDaysTo } from './dates.js';
 import './App.css';
 
@@ -201,6 +201,11 @@ function custodianLocationInfo(row) {
   if (isIreps && custodian) {
     const place = resolvePlace(custodian);
     if (place) return { text: place.text, lat: place.lat, lon: place.lon };
+    // Custodian resolved to no place at all (e.g. a bare "DMS Scrap") --
+    // the Railway Unit/Depot field (e.g. "CRW-HRT-STORES") often still
+    // names one, see resolveDepotFacility.
+    const depotFacility = resolveDepotFacility(row.depot);
+    if (depotFacility) return { text: depotFacility.text, lat: depotFacility.lat, lon: depotFacility.lon };
     return { text: decipherCustodian(custodian), lat: null, lon: null };
   }
   // Matex's own "Location" field is only ever a state (e.g. "Rajasthan") --
@@ -225,7 +230,7 @@ function custodianLocationInfo(row) {
   // (e.g. "DIVISIONALSTORES/PRYJ"), so it's worth the same lookup before
   // falling all the way back to the generic railway-zone guess.
   if (isIreps) {
-    const depotPlace = resolvePlace(row.depot);
+    const depotPlace = resolveDepotFacility(row.depot);
     if (depotPlace) return { text: depotPlace.text, lat: depotPlace.lat, lon: depotPlace.lon };
   }
   return { text: describeLocation(row.railway, row.depot), lat: null, lon: null };
@@ -1810,15 +1815,12 @@ export default function App() {
     return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 25);
   }, [lots]);
 
-  // Layer 4 (Sub-Division, IREPS only): depots within whichever railway
-  // (Division/-ies) is currently selected.
+  // Layer 4 (Sub-Division): depots (IREPS) or organizations/sellers
+  // (Matex/MSTC) within whichever Division(-s) is currently selected.
   const withinDivision = useMemo(
     () => divisionFilters.size ? lots.filter(r => divisionFilters.has(divisionOf(r))) : lots,
     [lots, divisionFilters]
   );
-  // No explicit source check needed here: subDivisionOf is '' for every
-  // non-IREPS row, so a division made up entirely of MSTC/Matex rows simply
-  // yields no sub-divisions and the row stays hidden on its own.
   const subDivisions = useMemo(() => {
     if (!divisionFilters.size) return [];
     const counts = {};
@@ -2813,13 +2815,14 @@ export default function App() {
           </div>
         )}
 
-        {/* Layer 3: Division -- railway zone (IREPS), city (MSTC), organizing
-            company (Matex); multi-select. Only shown once at least one
-            specific Source is picked (mixing divisions across all three at
-            once isn't meaningful). */}
+        {/* Layer 3: Division -- railway zone (IREPS), or state (Matex/MSTC,
+            the org/seller itself is the finer Sub-Division layer below);
+            multi-select. Only shown once at least one specific Source is
+            picked (mixing divisions across all three at once isn't
+            meaningful). */}
         {sourceFilters.size > 0 && divisions.length > 0 && (() => {
           const soleSource = sourceFilters.size === 1 ? [...sourceFilters][0] : null;
-          const label = soleSource === 'MSTC' ? 'City:' : soleSource === 'Matex' ? 'Org:' : 'Division:';
+          const label = soleSource === 'MSTC' || soleSource === 'Matex' ? 'State:' : 'Division:';
           return (
             <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <span style={{ fontSize: 11, color: C.sub, fontWeight: 600 }}>{label}</span>
@@ -2850,34 +2853,40 @@ export default function App() {
         })()}
 
         {/* Layer 4: Sub-Division -- IREPS depots within the selected
-            railway(s); multi-select. */}
-        {divisionFilters.size > 0 && subDivisions.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ fontSize: 11, color: C.sub, fontWeight: 600 }}>Sub-Division:</span>
-            <button onClick={() => setSubDivisionFilters(new Set())}
-              style={{
-                padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                border: `1px solid ${!subDivisionFilters.size ? C.red : C.bdr}`,
-                background: !subDivisionFilters.size ? `${C.red}1a` : '#fff', color: !subDivisionFilters.size ? C.red : C.txt,
-              }}>
-              All ({withinDivision.length})
-            </button>
-            {subDivisions.map(([name, count]) => {
-              const cityState = custodianCityState(name);
-              return (
-                <button key={name} onClick={() => toggleInSet(setSubDivisionFilters, name)}
-                  title={cityState || undefined}
-                  style={{
-                    padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                    border: `1px solid ${subDivisionFilters.has(name) ? C.red : C.bdr}`,
-                    background: subDivisionFilters.has(name) ? `${C.red}1a` : '#fff', color: subDivisionFilters.has(name) ? C.red : C.txt,
-                  }}>
-                  {name} ({count})
-                </button>
-              );
-            })}
-          </div>
-        )}
+            railway(s), or the organizing company/seller within the
+            selected state(s) for Matex/MSTC; multi-select. */}
+        {divisionFilters.size > 0 && subDivisions.length > 0 && (() => {
+          const soleSource = sourceFilters.size === 1 ? [...sourceFilters][0] : null;
+          const isOrgLayer = soleSource === 'MSTC' || soleSource === 'Matex';
+          const label = isOrgLayer ? 'Org:' : 'Sub-Division:';
+          return (
+            <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: 11, color: C.sub, fontWeight: 600 }}>{label}</span>
+              <button onClick={() => setSubDivisionFilters(new Set())}
+                style={{
+                  padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                  border: `1px solid ${!subDivisionFilters.size ? C.red : C.bdr}`,
+                  background: !subDivisionFilters.size ? `${C.red}1a` : '#fff', color: !subDivisionFilters.size ? C.red : C.txt,
+                }}>
+                All ({withinDivision.length})
+              </button>
+              {subDivisions.map(([name, count]) => {
+                const cityState = isOrgLayer ? '' : custodianCityState(name);
+                return (
+                  <button key={name} onClick={() => toggleInSet(setSubDivisionFilters, name)}
+                    title={cityState || undefined}
+                    style={{
+                      padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                      border: `1px solid ${subDivisionFilters.has(name) ? C.red : C.bdr}`,
+                      background: subDivisionFilters.has(name) ? `${C.red}1a` : '#fff', color: subDivisionFilters.has(name) ? C.red : C.txt,
+                    }}>
+                    {name} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {/* Location keywords -- unlike the plain search box, these also
             catch a lot at a *nearby* place (within LOCATION_KEYWORD_RADIUS_KM
@@ -3729,26 +3738,50 @@ function columnsForSources(sources) {
   return LOT_COLUMNS;
 }
 
+// MSTC's "seller" -- the organization whose material is actually up for
+// auction (e.g. "COMMANDANT 55 BN SSB PITHORAGARH (UK)") -- parsed out of
+// the auction number's own "MSTC/<office>/<seller>/..." shape, the same
+// split mstc_import.py's _auction_office_and_search_category does
+// server-side; replicated here since the seller isn't otherwise carried
+// as its own column. row.lot_id is always the bare auction number (unlike
+// row.lot_no, which gets a "#<n>" suffix per catalogue item).
+function mstcSellerOf(row) {
+  const segs = (row.lot_id || '').split('/');
+  return segs.length > 2 ? segs[2].trim() : '';
+}
+
+// MSTC's state -- the per-lot catalogue breakdown carries its own "State"
+// (detail.State/detail_state) when the auction's PDF parsed cleanly;
+// falls back to the state of the office code's city (CITY_CODES/
+// CITY_STATES) for the coarser rows that don't have a per-lot breakdown.
+function mstcStateOf(row) {
+  const state = row.detail?.State ?? row.detail_state;
+  if (state) return state;
+  const city = CITY_CODES[row.depot];
+  return city ? (CITY_STATES[city] || '') : '';
+}
+
 // Layer 3 of the Lots tab's Source > Keyword > Division (> Sub-Division)
 // drill-down: for IREPS this is the railway zone (depot is the finer
-// Sub-Division layer below it); MSTC has no such two-level structure, so
-// its office code is deciphered to the full city name and used directly;
-// Matex auctions are run by the various organizations tied up with Matex
-// (Hindustan Zinc, NTPC, etc, from detail.Company -- see
-// matex_autoscan.py's build_events_from_authenticated), so grouping by
-// that organization (rather than just the state it's in) is what actually
-// lets you pick "show me everything from HZL".
+// Sub-Division layer below it). Matex and MSTC auctions are both run by
+// all kinds of different organizations (Hindustan Zinc, NTPC, individual
+// government departments, PSUs, etc.) scattered all over the country, so
+// the state they're in is the meaningful Division-level grouping for
+// those two sources, with the organization itself as the finer Sub-
+// Division layer underneath (see subDivisionOf).
 function divisionOf(row) {
-  if (row.source === 'Matex') return row.detail?.Company ?? row.detail_company ?? '';
-  if (row.source === 'MSTC') return CITY_CODES[row.depot] || row.depot || '';
+  if (row.source === 'Matex') return row.detail?.Location ?? row.detail_location ?? ''; // Matex's "Location" is always a state
+  if (row.source === 'MSTC') return mstcStateOf(row);
   return row.railway || ''; // IREPS
 }
 
-// Layer 4, IREPS only: the depot within whichever railway (Division) was
-// picked above.
+// Layer 4: the depot within whichever railway (Division) was picked above
+// for IREPS; the organizing company (Matex: detail.Company) or seller
+// (MSTC: mstcSellerOf) within whichever state was picked for Matex/MSTC.
 function subDivisionOf(row) {
-  if (row.source && row.source !== 'IREPS') return '';
-  return row.depot || '';
+  if (row.source === 'Matex') return row.detail?.Company ?? row.detail_company ?? '';
+  if (row.source === 'MSTC') return mstcSellerOf(row);
+  return row.depot || ''; // IREPS
 }
 
 function loadVisibleCols() {
