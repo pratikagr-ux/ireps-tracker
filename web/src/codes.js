@@ -361,11 +361,12 @@ export function resolvePlace(custodian) {
 // no city/depot token in it to resolve) -- the "Railway Unit/Depot" field
 // often does, even then (e.g. "CRW-HRT-STORES": CRW = Carriage Repair
 // Workshop, HRT = Harnaut). Combines the recognized production-unit
-// abbreviation with whichever other token resolves to a real place --
-// "Carriage Repair Workshop, Harnaut" -- rather than resolvePlace's own
-// "Harnaut, Bihar" (the unit name already identifies it more specifically
-// than the state would). Falls back to just the unit name, just the place,
-// or null if neither is found.
+// abbreviation with whichever other token resolves to a real place and
+// its state -- "Carriage Repair Workshop, Harnaut, Bihar" -- keeping the
+// state on the end like every other Location-column string does, rather
+// than dropping it once a unit name is already in front. Falls back to
+// just the unit name, just the place (with state), or null if neither is
+// found.
 export function resolveDepotFacility(depot) {
   const raw = (depot || '').trim();
   if (!raw) return null;
@@ -373,7 +374,7 @@ export function resolveDepotFacility(depot) {
   const unit = tokens.map(t => DEPOT_ABBREVIATIONS[t.toUpperCase()]).find(Boolean);
   const place = resolvePlace(raw);
   if (!place) return unit ? { text: unit, lat: null, lon: null } : null;
-  return { ...place, text: unit ? `${unit}, ${place.name}` : place.text };
+  return { ...place, text: unit ? `${unit}, ${place.text}` : place.text };
 }
 
 export function custodianCityState(custodian) {

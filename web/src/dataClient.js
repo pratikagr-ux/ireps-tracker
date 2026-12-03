@@ -423,6 +423,23 @@ export async function fetchKeywordMatches(keywords) {
   return data || [];
 }
 
+// The TRUE total of active lots matching any saved keyword -- a head
+// request (no rows returned, just the exact count, same trick
+// fetchKeywordSourceCount below already uses for one keyword/source at a
+// time), since fetchKeywordMatches's own .limit(500) above makes its
+// result's .length cap out at 500 once the real total passes that, which
+// is exactly why the Dashboard's "All keywords" card got stuck showing
+// 500 for a popular keyword set instead of the real, larger total.
+export async function fetchKeywordMatchesCount(keywords) {
+  if (!keywords.length) return 0;
+  let q = supabase.from('lots').select('*', { count: 'exact', head: true }).eq('status', 'active');
+  q = excludeTestRailways(q);
+  q = q.or(keywordsOrExpr(keywords));
+  const { count, error } = await q;
+  if (error) throw error;
+  return count || 0;
+}
+
 // Accurate per-source match count for one keyword -- a head request (no
 // rows returned, just the exact count), since deriving "how many match"
 // from fetchKeywordMatches's own 500-row-capped result would badly

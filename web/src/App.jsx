@@ -1575,6 +1575,11 @@ export default function App() {
   const [err, setErr] = useState('');
   const [keywords, setKeywords] = useState([]);
   const [keywordMatches, setKeywordMatches] = useState([]);
+  // The TRUE total active-lot count across every saved keyword -- separate
+  // from keywordMatches.length, which is capped at 500 rows (see
+  // fetchKeywordMatches) and so understates the real total for a popular
+  // keyword set; this is what the Dashboard's "All keywords" card shows.
+  const [allKeywordMatchesCount, setAllKeywordMatchesCount] = useState(0);
   const [skippedLotNos, setSkippedLotNos] = useState(new Set());
   // Dashboard "Upcoming matching your keywords" location filter -- a Set
   // of selected `location` strings (empty = all), persisted per-browser so
@@ -2093,11 +2098,15 @@ export default function App() {
   }, [sessionUserId, loadLots]);
 
   useEffect(() => {
-    if (!session || !keywords.length) { setKeywordMatches([]); return; }
+    if (!session || !keywords.length) { setKeywordMatches([]); setAllKeywordMatchesCount(0); return; }
     let cancelled = false;
-    DB.fetchKeywordMatches(keywords.map(k => k.keyword))
+    const keywordStrings = keywords.map(k => k.keyword);
+    DB.fetchKeywordMatches(keywordStrings)
       .then(rows => { if (!cancelled) setKeywordMatches(rows.map(withLocation)); })
       .catch(e => { if (!cancelled) setErr(e.message || String(e)); });
+    DB.fetchKeywordMatchesCount(keywordStrings)
+      .then(n => { if (!cancelled) setAllKeywordMatchesCount(n); })
+      .catch(() => { /* leave the previous count showing on error */ });
     return () => { cancelled = true; };
   }, [sessionUserId, keywords]);
 
@@ -2429,7 +2438,7 @@ export default function App() {
                 boxShadow: '0 1px 3px rgba(15,23,42,0.05)',
               }}>
               <div style={{ fontSize: 12.5, fontWeight: 700, color: !selectedDashboardKeywordChips.size ? C.amber : C.txt }}>All keywords</div>
-              <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{keywordMatches.length}</div>
+              <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{allKeywordMatchesCount}</div>
             </button>
             {keywords.map(k => {
               const bySource = keywordSourceCounts[k.keyword] || {};
@@ -2969,7 +2978,7 @@ export default function App() {
             })}
           </div>
           <div style={{ display: 'flex', gap: 4 }}>
-            {[{ mt: 0, label: 'Any wt' }, { mt: 50, label: '50+ MT' }, { mt: 100, label: '100+ MT' }].map(w => {
+            {[{ mt: 0, label: 'Any wt' }, { mt: 50, label: '50+ MT' }, { mt: 100, label: '100+ MT' }, { mt: 200, label: '200+ MT' }, { mt: 300, label: '300+ MT' }].map(w => {
               const active = minWeightMt === w.mt;
               return (
                 <button key={w.mt} onClick={() => setMinWeightMt(w.mt)}
@@ -3631,9 +3640,24 @@ function MobileCardTop({ row, keywords, tag, bookmarked, onToggleBookmark, selec
       <div style={{ fontSize: 13.5, fontWeight: 700, marginTop: 4 }}>{product || 'Lot'}</div>
       <KeywordMatchChips row={row} keywords={keywords} />
       <div style={{ fontSize: 12.5, marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.bdrSoft}` }}>
+        <DivisionSubDivisionLine row={row} />
         <LocationLink text={row.location} lat={row.locationLat} lon={row.locationLon} />
       </div>
     </>
+  );
+}
+
+// The Lots tab's desktop table shows Railway/Depot as their own columns
+// (or State/Org for Matex/MSTC, see divisionOf/subDivisionOf) -- a mobile
+// card has no room for separate columns, so this is the one-line
+// equivalent, shown right above the Location link. Blank (renders
+// nothing) when a row has no division at all.
+function DivisionSubDivisionLine({ row }) {
+  const div = divisionOf(row);
+  if (!div) return null;
+  const sub = subDivisionOf(row);
+  return (
+    <div style={{ color: C.sub, marginBottom: 2 }}>{sub ? `${div} / ${sub}` : div}</div>
   );
 }
 
