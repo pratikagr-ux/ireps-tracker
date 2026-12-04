@@ -36,6 +36,11 @@ jobs:
           # the Supabase project's Settings -> API page.
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          # Public half of the VAPID keypair send_alerts.py signs push
+          # messages with (see .github/workflows/autoscan.yml's
+          # VAPID_PRIVATE_KEY) -- also safe to embed, it's what the browser
+          # needs to open a push subscription, not a secret in itself.
+          VITE_VAPID_PUBLIC_KEY: ${{ secrets.VITE_VAPID_PUBLIC_KEY }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

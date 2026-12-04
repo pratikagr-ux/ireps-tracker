@@ -325,3 +325,49 @@ create policy "users manage their own skips"
   on skipped_lots for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- Phase 16: alert_rules + push_subscriptions -- standing "notify me when a
+-- lot like this shows up" rules (e.g. "60kg/52kg rail, within 500km of
+-- Raipur, 150+ MT"), delivered as a Web Push notification by the new
+-- send_alerts.py step added to the daily autoscan workflow. Scoped to the
+-- user via RLS, same pattern as keywords/bookmarks -- send_alerts.py reads
+-- across every user's rows via the service-role key (bypasses RLS), same
+-- as autoscan.py already does for `lots`.
+create table if not exists alert_rules (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  keywords text[] not null default '{}',
+  min_weight_mt int not null default 0,
+  location_keyword text,
+  radius_km int not null default 100,
+  sources text[], -- null = every source (IREPS/Matex/MSTC)
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+alter table alert_rules enable row level security;
+
+create policy "users manage their own alert rules"
+  on alert_rules for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- One row per device/browser the user has enabled notifications on (the
+-- browser's PushSubscription object -- endpoint + the two keys needed to
+-- encrypt a push payload to it). A user can have several (phone + laptop).
+create table if not exists push_subscriptions (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+
+alter table push_subscriptions enable row level security;
+
+create policy "users manage their own push subscriptions"
+  on push_subscriptions for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);

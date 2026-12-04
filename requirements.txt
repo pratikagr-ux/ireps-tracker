@@ -2,6 +2,8 @@ requests>=2.31
 beautifulsoup4>=4.12
 lxml>=5.0
 pdfplumber>=0.11
+# send_alerts.py only -- signs/sends Web Push notifications for alert_rules.
+pywebpush>=2.0
 # mstc_sync.py only -- needs its own browser binary too, via a one-time
 # `playwright install chromium` (see that script's docstring).
 playwright>=1.40

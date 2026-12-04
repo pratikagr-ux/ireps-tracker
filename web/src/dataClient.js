@@ -590,3 +590,51 @@ export async function removeSaleOrder(id) {
   const { error } = await supabase.from('sale_orders').delete().eq('id', id);
   if (error) throw error;
 }
+
+// ── Alert rules + push subscriptions (per signed-in user) ──────────────
+export async function fetchAlertRules() {
+  const { data, error } = await supabase.from('alert_rules').select('*').order('created_at', { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function addAlertRule(fields) {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const userId = sessionData?.session?.user?.id;
+  if (!userId) throw new Error('Not signed in');
+  const { error } = await supabase.from('alert_rules').insert({ user_id: userId, ...fields });
+  if (error) throw error;
+}
+
+export async function updateAlertRule(id, fields) {
+  const { error } = await supabase.from('alert_rules').update(fields).eq('id', id);
+  if (error) throw error;
+}
+
+export async function removeAlertRule(id) {
+  const { error } = await supabase.from('alert_rules').delete().eq('id', id);
+  if (error) throw error;
+}
+
+// Upsert-by-endpoint rather than a plain insert -- re-enabling notifications
+// on a device whose subscription Supabase already has (same endpoint) would
+// otherwise hit the `endpoint` unique constraint instead of just refreshing
+// the row's keys/user_id.
+export async function savePushSubscription(sub) {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const userId = sessionData?.session?.user?.id;
+  if (!userId) throw new Error('Not signed in');
+  const json = sub.toJSON ? sub.toJSON() : sub;
+  const { error } = await supabase.from('push_subscriptions').upsert({
+    user_id: userId,
+    endpoint: json.endpoint,
+    p256dh: json.keys.p256dh,
+    auth: json.keys.auth,
+  }, { onConflict: 'endpoint' });
+  if (error) throw error;
+}
+
+export async function removePushSubscription(endpoint) {
+  const { error } = await supabase.from('push_subscriptions').delete().eq('endpoint', endpoint);
+  if (error) throw error;
+}

@@ -43,3 +43,20 @@ jobs:
           # login fails.
           MATEX_USER_ID: ${{ secrets.MATEX_USER_ID }}
           MATEX_PASSWORD: ${{ secrets.MATEX_PASSWORD }}
+      # send_alerts.py checks every saved alert_rules row against whatever
+      # the two scans above just marked new/updated and pushes a
+      # notification for any that now match -- must run after both, and
+      # needs the VAPID private key as an actual file (pywebpush/py_vapid
+      # don't accept it as a bare env var), so this writes the multi-line
+      # PEM secret out first. VAPID_PRIVATE_KEY_PEM / VAPID_CONTACT_EMAIL
+      # are set as repo secrets the same way as the ones above -- see
+      # send_alerts.py's own docstring for what each is.
+      - run: printf '%s\n' "$VAPID_PRIVATE_KEY_PEM" > vapid_private.pem
+        env:
+          VAPID_PRIVATE_KEY_PEM: ${{ secrets.VAPID_PRIVATE_KEY_PEM }}
+      - run: python send_alerts.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VAPID_PRIVATE_KEY_PATH: vapid_private.pem
+          VAPID_CONTACT_EMAIL: ${{ secrets.VAPID_CONTACT_EMAIL }}

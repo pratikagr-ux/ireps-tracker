@@ -4,5 +4,6 @@ __pycache__/
 ireps.db
 .claude/scheduled_tasks.lock
 .env.local
+vapid_private.pem
 web/node_modules/
 web/dist/

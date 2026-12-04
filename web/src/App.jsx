@@ -1605,6 +1605,24 @@ export default function App() {
   // needed) while `draggedKeywordId` state stays purely for the dimmed
   // "being dragged" visual feedback.
   const draggedKeywordIdRef = useRef(null);
+  // ── Alert rules (Alerts tab) -- a saved rule's own, local-to-the-form
+  // keyword list is deliberately separate state from the Keyword Watch
+  // tab's global `keywords` (a rule's keywords are a property of that one
+  // rule, not a shared saved-keyword list).
+  const [alertRules, setAlertRules] = useState([]);
+  const [newAlertName, setNewAlertName] = useState('');
+  const [newAlertKeywords, setNewAlertKeywords] = useState([]);
+  const [newAlertKeywordInput, setNewAlertKeywordInput] = useState('');
+  const [newAlertMinWeight, setNewAlertMinWeight] = useState(0);
+  const [newAlertLocationKeyword, setNewAlertLocationKeyword] = useState('');
+  const [newAlertRadiusKm, setNewAlertRadiusKm] = useState(100);
+  const [newAlertSources, setNewAlertSources] = useState(new Set());
+  // 'default' (not asked yet) / 'granted' / 'denied' -- Notification.
+  // permission itself, mirrored into state since the Notification API
+  // doesn't re-render React on its own when it changes.
+  const [pushPermission, setPushPermission] = useState(() => (typeof Notification !== 'undefined' ? Notification.permission : 'denied'));
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushErr, setPushErr] = useState('');
   const [detailLot, setDetailLot] = useState(null);
   const [editWatchRow, setEditWatchRow] = useState(null);
   const [externalLots, setExternalLots] = useState([]);
@@ -2027,6 +2045,14 @@ export default function App() {
     }
   }, []);
 
+  const loadAlertRules = useCallback(async () => {
+    try {
+      setAlertRules(await DB.fetchAlertRules());
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  }, []);
+
   const loadSkippedLots = useCallback(async () => {
     try {
       setSkippedLotNos(await DB.fetchSkippedLotNos());
@@ -2079,6 +2105,7 @@ export default function App() {
     if (session) {
       loadBookmarks();
       loadKeywords();
+      loadAlertRules();
       loadSkippedLots();
       loadExternalLots();
       loadAwardedLots();
@@ -2087,7 +2114,7 @@ export default function App() {
       DB.fetchLatestScan().then(setLatestScan).catch(() => {});
       DB.fetchLatestScans().then(setLatestScans).catch(() => {});
     }
-  }, [sessionUserId, loadBookmarks, loadKeywords, loadSkippedLots, loadExternalLots, loadAwardedLots, loadLiftedMaterial, loadSaleOrders]);
+  }, [sessionUserId, loadBookmarks, loadKeywords, loadAlertRules, loadSkippedLots, loadExternalLots, loadAwardedLots, loadLiftedMaterial, loadSaleOrders]);
 
   // Lots tab: (re)load whenever the user signs in or actually changes a
   // filter -- loadLots's own useCallback deps are the real primitive
@@ -2237,6 +2264,94 @@ export default function App() {
     }
   };
 
+  // ── Alert rules (Alerts tab) ─────────────────────────────────────────
+  const addAlertKeywordChip = (e) => {
+    e.preventDefault();
+    const kw = newAlertKeywordInput.trim();
+    if (!kw || newAlertKeywords.some(k => k.toLowerCase() === kw.toLowerCase())) { setNewAlertKeywordInput(''); return; }
+    setNewAlertKeywords([...newAlertKeywords, kw]);
+    setNewAlertKeywordInput('');
+  };
+
+  const saveNewAlertRule = async (e) => {
+    e.preventDefault();
+    if (!newAlertKeywords.length && !newAlertLocationKeyword.trim() && !newAlertMinWeight) return;
+    const name = newAlertName.trim() || newAlertKeywords.join(', ') || newAlertLocationKeyword.trim() || 'Alert';
+    try {
+      await DB.addAlertRule({
+        name,
+        keywords: newAlertKeywords,
+        min_weight_mt: newAlertMinWeight,
+        location_keyword: newAlertLocationKeyword.trim() || null,
+        radius_km: newAlertRadiusKm,
+        sources: newAlertSources.size ? [...newAlertSources] : null,
+        active: true,
+      });
+      await loadAlertRules();
+      setNewAlertName(''); setNewAlertKeywords([]); setNewAlertKeywordInput('');
+      setNewAlertMinWeight(0); setNewAlertLocationKeyword(''); setNewAlertRadiusKm(100); setNewAlertSources(new Set());
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  };
+
+  const toggleAlertRuleActive = async (rule) => {
+    try {
+      await DB.updateAlertRule(rule.id, { active: !rule.active });
+      await loadAlertRules();
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  };
+
+  const removeAlertRule = async (id) => {
+    try {
+      await DB.removeAlertRule(id);
+      await loadAlertRules();
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  };
+
+  // The VAPID public key is base64url (no padding) -- pushManager.subscribe
+  // wants the raw bytes, not the string, so this decodes it the way every
+  // Web Push how-to does (browsers have no built-in base64url decoder).
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - base64String.length % 4) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64);
+    return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+  }
+
+  // Permission request + subscribe + save, all in one user-initiated
+  // click (browsers require the permission prompt to come from a direct
+  // user gesture, not an effect on mount) -- see public/sw.js for the
+  // service worker this subscribes through, registered in main.jsx.
+  const enablePushNotifications = async () => {
+    setPushErr('');
+    setPushBusy(true);
+    try {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        throw new Error("This browser doesn't support push notifications.");
+      }
+      const vapidKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+      if (!vapidKey) throw new Error('VITE_VAPID_PUBLIC_KEY is not configured for this build.');
+      const permission = await Notification.requestPermission();
+      setPushPermission(permission);
+      if (permission !== 'granted') throw new Error('Notification permission was not granted.');
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapidKey),
+      });
+      await DB.savePushSubscription(subscription);
+    } catch (e) {
+      setPushErr(e.message || String(e));
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   // Dismiss a lot from the Dashboard's "Upcoming matching your keywords"
   // list -- updates local state immediately (so it disappears without
   // waiting on a round trip) and persists in the background; reverts on
@@ -2294,6 +2409,7 @@ export default function App() {
     { id: 'lots', label: 'Lots', icon: '📦' },
     { id: 'categories', label: 'Categories', icon: '🗂️' },
     { id: 'keywords', label: 'Keyword Watch', icon: '🔎' },
+    { id: 'alerts', label: 'Alerts', icon: '🔔', count: alertRules.length },
     { id: 'watchlist', label: 'Watchlist', icon: '⭐', count: bookmarks.length },
     { id: 'external', label: 'External Auctions', icon: '🌐', count: externalLots.length },
     { id: 'landing', label: 'Landing Cost', icon: '💰', count: landingItemCount },
@@ -2718,6 +2834,131 @@ export default function App() {
                 {!keywordMatches.length && <tr><td colSpan={10} style={{ ...td, whiteSpace: 'normal', textAlign: 'center', color: C.sub }}>No active lots match your keywords yet.</td></tr>}
               </tbody>
             </table>
+          </div>
+        )}
+      </>)}
+
+      {activeTab === 'alerts' && (<>
+        <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>Alerts</h2>
+        <div style={{ fontSize: 12, color: C.sub, marginBottom: 14 }}>
+          Save a standing rule (e.g. "60kg/52kg rail, within 500km of Raipur, 150+ MT") and get a push notification whenever a new or updated lot matches it -- rechecked after every scan, same as Keyword Watch, but pushed to you instead of waiting for you to check.
+        </div>
+
+        <div style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', padding: 14, marginBottom: 18 }}>
+          <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 8 }}>Notifications on this device</div>
+          {pushPermission === 'granted' ? (
+            <div style={{ fontSize: 12.5, color: C.green, fontWeight: 600 }}>✓ Enabled on this device</div>
+          ) : (
+            <button onClick={enablePushNotifications} disabled={pushBusy} style={{ ...smallBtn, cursor: pushBusy ? 'default' : 'pointer' }}>
+              {pushBusy ? 'Enabling…' : 'Enable notifications on this device'}
+            </button>
+          )}
+          {pushPermission === 'denied' && (
+            <div style={{ fontSize: 11.5, color: C.red, marginTop: 6 }}>Notifications are blocked for this site in your browser settings -- allow them there, then try again.</div>
+          )}
+          {pushErr && <div style={{ fontSize: 11.5, color: C.red, marginTop: 6 }}>{pushErr}</div>}
+          <div style={{ fontSize: 11, color: C.sub, marginTop: 6 }}>Enable this on every device/browser you want to be notified on -- it's per-device, not per-account.</div>
+        </div>
+
+        <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 6 }}>New alert</div>
+        <form onSubmit={saveNewAlertRule} style={{ background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)', padding: 14, marginBottom: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <input value={newAlertName} onChange={e => setNewAlertName(e.target.value)} placeholder="Name this alert (optional)…"
+            style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5 }} />
+
+          <div>
+            <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Keyword(s) -- any one matching is enough</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              {newAlertKeywords.map(kw => (
+                <span key={kw} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600, padding: '4px 6px 4px 10px', borderRadius: 999, background: `${C.blue}1a`, color: C.blue }}>
+                  {kw}
+                  <button type="button" onClick={() => setNewAlertKeywords(newAlertKeywords.filter(k => k !== kw))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.blue, fontSize: 13, lineHeight: 1, padding: 0 }}>×</button>
+                </span>
+              ))}
+              <input value={newAlertKeywordInput} onChange={e => setNewAlertKeywordInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') addAlertKeywordChip(e); }}
+                placeholder="e.g. 60kg rail" style={{ padding: '5px 8px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5, width: 140 }} />
+              <button type="button" onClick={addAlertKeywordChip} style={smallBtn}>Add</button>
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Minimum weight</div>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {[0, 50, 100, 150, 200, 300].map(mt => (
+                <button type="button" key={mt} onClick={() => setNewAlertMinWeight(mt)}
+                  style={{
+                    padding: '6px 10px', borderRadius: 6, fontSize: 12.5, fontWeight: 600, cursor: 'pointer',
+                    border: `1px solid ${newAlertMinWeight === mt ? C.blue : C.bdr}`,
+                    background: newAlertMinWeight === mt ? C.blue : '#fff', color: newAlertMinWeight === mt ? '#fff' : C.txt,
+                  }}>
+                  {mt ? `${mt}+ MT` : 'Any wt'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <div>
+              <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Near this place (optional)</div>
+              <input value={newAlertLocationKeyword} onChange={e => setNewAlertLocationKeyword(e.target.value)} placeholder="e.g. Raipur"
+                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5, width: 140 }} />
+            </div>
+            {newAlertLocationKeyword.trim() && (
+              <div>
+                <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Within (km)</div>
+                <input type="number" min={1} value={newAlertRadiusKm} onChange={e => setNewAlertRadiusKm(Number(e.target.value) || 100)}
+                  style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5, width: 90 }} />
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Sources (blank = all)</div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {['IREPS', 'Matex', 'MSTC'].map(s => (
+                <button type="button" key={s} onClick={() => toggleInSet(setNewAlertSources, s)}
+                  style={{
+                    padding: '6px 10px', borderRadius: 6, fontSize: 12.5, fontWeight: 600, cursor: 'pointer',
+                    border: `1px solid ${newAlertSources.has(s) ? C.blue : C.bdr}`,
+                    background: newAlertSources.has(s) ? `${C.blue}1a` : '#fff', color: newAlertSources.has(s) ? C.blue : C.txt,
+                  }}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button type="submit" style={{ ...smallBtn, alignSelf: 'flex-start' }}>Save alert</button>
+        </form>
+
+        <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 6 }}>Saved alerts</div>
+        {!alertRules.length ? (
+          <div style={{ fontSize: 12.5, color: C.sub }}>No alerts yet — create one above.</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {alertRules.map(rule => (
+              <div key={rule.id} style={{
+                background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)',
+                padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                opacity: rule.active ? 1 : 0.55,
+              }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>{rule.name}</div>
+                  <div style={{ fontSize: 11.5, color: C.sub, marginTop: 2 }}>
+                    {[
+                      rule.keywords?.length ? rule.keywords.join(' / ') : null,
+                      rule.min_weight_mt ? `${rule.min_weight_mt}+ MT` : null,
+                      rule.location_keyword ? `within ${rule.radius_km}km of ${rule.location_keyword}` : null,
+                      rule.sources?.length ? rule.sources.join(', ') : 'all sources',
+                    ].filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <button onClick={() => toggleAlertRuleActive(rule)} style={smallBtn}>{rule.active ? 'Pause' : 'Resume'}</button>
+                  <button onClick={() => removeAlertRule(rule.id)} style={{ ...smallBtn, color: C.red }}>Delete</button>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </>)}
