@@ -256,7 +256,7 @@ function withLocation(row) {
 // a lot at some *other*, nearby place the user wouldn't have thought to
 // search by name. Requires withLocation to have already run (locationLat/
 // locationLon) -- true for every row in `lots` by the time this is used.
-function lotMatchesLocationKeyword(row, keyword) {
+function lotMatchesLocationKeyword(row, keyword, radiusKm = LOCATION_KEYWORD_RADIUS_KM) {
   const needle = (keyword || '').trim().toLowerCase();
   if (!needle) return false;
   const haystacks = [row.location, row.material_descr, row.category, row.railway, row.depot];
@@ -264,7 +264,23 @@ function lotMatchesLocationKeyword(row, keyword) {
   if (row.locationLat == null || row.locationLon == null) return false;
   const target = resolvePlaceCoords(keyword);
   if (!target) return false;
-  return kmBetween(row.locationLat, row.locationLon, target.lat, target.lon) <= LOCATION_KEYWORD_RADIUS_KM;
+  return kmBetween(row.locationLat, row.locationLon, target.lat, target.lon) <= radiusKm;
+}
+
+// Whether a lot satisfies one saved alert rule's own criteria (keywords/
+// min weight/location+radius/sources) -- used by the Dashboard's "Filter
+// by alert" chip row, so it's a pure display filter independent of the
+// rule's `active` flag (send_alerts.py is what cares about `active`, for
+// deciding whether to actually push a notification).
+function lotMatchesAlertRule(row, rule) {
+  if (rule.sources?.length && !rule.sources.includes(row.source)) return false;
+  if (rule.keywords?.length && !matchingKeywordsFor(row, rule.keywords.map(k => ({ keyword: k }))).length) return false;
+  if (rule.min_weight_mt) {
+    const mt = qtyInMt(row.qty_unit);
+    if (mt === null || mt < rule.min_weight_mt) return false;
+  }
+  if (rule.location_keyword && !lotMatchesLocationKeyword(row, rule.location_keyword, rule.radius_km || 100)) return false;
+  return true;
 }
 
 // Which of the user's saved keywords this lot actually matches -- the same
@@ -1589,6 +1605,11 @@ export default function App() {
   // most of the time, and with up to 25 location chips it's a lot of
   // visual weight to always show above the list it filters.
   const [showDashboardLocationFilter, setShowDashboardLocationFilter] = useState(false);
+  // Dashboard "Upcoming" filter by saved alert rule -- a Set of
+  // `alert_rules.id`, OR'd together (any one selected rule matching is
+  // enough), not persisted (session-only, same as selectedDashboardKeywordChips).
+  const [selectedDashboardAlertFilters, setSelectedDashboardAlertFilters] = useState(new Set());
+  const [showDashboardAlertFilter, setShowDashboardAlertFilter] = useState(false);
   // Shared keyword-chip filter for both the "New lots" and "Upcoming"
   // sections below -- multi-select/OR, same as the Lots tab's own Keyword
   // row. Deliberately one shared selection rather than two: both sections
@@ -1757,11 +1778,25 @@ export default function App() {
     [newKeywordMatches, keywords, selectedDashboardKeywordChips]
   );
 
+  // Per-rule counts for the "Filter by alert" chip row -- how many of the
+  // upcoming matches satisfy each saved alert rule's own criteria,
+  // independent of whether that rule is currently active/paused (see
+  // lotMatchesAlertRule's own comment).
+  const upcomingAlertRuleCounts = useMemo(() => {
+    const counts = {};
+    for (const rule of alertRules) counts[rule.id] = upcomingKeywordMatches.filter(r => lotMatchesAlertRule(r, rule)).length;
+    return counts;
+  }, [upcomingKeywordMatches, alertRules]);
+
   const visibleUpcomingKeywordMatches = useMemo(() => {
     let rows = dashboardLocationFilters.size ? upcomingKeywordMatches.filter(r => dashboardLocationFilters.has(divisionOf(r))) : upcomingKeywordMatches;
     if (selectedDashboardKeywordChips.size) rows = rows.filter(matchesSelectedDashboardChips);
+    if (selectedDashboardAlertFilters.size) {
+      const activeRules = alertRules.filter(r => selectedDashboardAlertFilters.has(r.id));
+      rows = rows.filter(r => activeRules.some(rule => lotMatchesAlertRule(r, rule)));
+    }
     return rows;
-  }, [upcomingKeywordMatches, dashboardLocationFilters, keywords, selectedDashboardKeywordChips]);
+  }, [upcomingKeywordMatches, dashboardLocationFilters, keywords, selectedDashboardKeywordChips, selectedDashboardAlertFilters, alertRules]);
 
   // How many of the "New lots" are new-since-last-scan matches for each
   // saved keyword -- the "+N new" badge on that keyword's card in the
@@ -2650,6 +2685,49 @@ export default function App() {
                 {name} ({count})
               </button>
             ))}
+              </div>
+            )}
+          </div>
+        )}
+        {alertRules.length > 0 && (
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button onClick={() => setShowDashboardAlertFilter(o => !o)}
+                style={{
+                  padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                  border: `1px solid ${selectedDashboardAlertFilters.size ? C.blue : C.bdr}`,
+                  background: selectedDashboardAlertFilters.size ? `${C.blue}1a` : '#fff', color: selectedDashboardAlertFilters.size ? C.blue : C.txt,
+                }}>
+                {showDashboardAlertFilter ? '▾' : '▸'} Filter by alert{selectedDashboardAlertFilters.size ? ` (${selectedDashboardAlertFilters.size})` : ''}
+              </button>
+              {!showDashboardAlertFilter && selectedDashboardAlertFilters.size > 0 && (
+                <span style={{ fontSize: 11.5, color: C.sub }}>
+                  Showing: {alertRules.filter(r => selectedDashboardAlertFilters.has(r.id)).map(r => r.name).join(', ')}
+                </span>
+              )}
+            </div>
+            {showDashboardAlertFilter && (
+              <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button onClick={() => setSelectedDashboardAlertFilters(new Set())}
+                  style={{
+                    padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                    border: `1px solid ${!selectedDashboardAlertFilters.size ? C.blue : C.bdr}`,
+                    background: !selectedDashboardAlertFilters.size ? `${C.blue}1a` : '#fff', color: !selectedDashboardAlertFilters.size ? C.blue : C.txt,
+                  }}>
+                  All ({upcomingKeywordMatches.length})
+                </button>
+                {alertRules.map(rule => (
+                  <button key={rule.id} onClick={() => setSelectedDashboardAlertFilters(prev => { const next = new Set(prev); next.has(rule.id) ? next.delete(rule.id) : next.add(rule.id); return next; })}
+                    title={!rule.active ? 'Paused -- won’t push notifications, but still shown here' : undefined}
+                    style={{
+                      padding: '5px 12px', borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                      border: `1px solid ${selectedDashboardAlertFilters.has(rule.id) ? C.blue : C.bdr}`,
+                      background: selectedDashboardAlertFilters.has(rule.id) ? `${C.blue}1a` : '#fff', color: selectedDashboardAlertFilters.has(rule.id) ? C.blue : C.txt,
+                      opacity: rule.active ? 1 : 0.55,
+                    }}>
+                    {rule.name} ({upcomingAlertRuleCounts[rule.id] || 0})
+                  </button>
+                ))}
               </div>
             )}
           </div>
