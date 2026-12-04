@@ -2283,7 +2283,7 @@ export default function App() {
         keywords: newAlertKeywords,
         min_weight_mt: newAlertMinWeight,
         location_keyword: newAlertLocationKeyword.trim() || null,
-        radius_km: newAlertRadiusKm,
+        radius_km: Number(newAlertRadiusKm) > 0 ? Number(newAlertRadiusKm) : 100,
         sources: newAlertSources.size ? [...newAlertSources] : null,
         active: true,
       });
@@ -2905,9 +2905,31 @@ export default function App() {
             </div>
             {newAlertLocationKeyword.trim() && (
               <div>
-                <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Within (km)</div>
-                <input type="number" min={1} value={newAlertRadiusKm} onChange={e => setNewAlertRadiusKm(Number(e.target.value) || 100)}
-                  style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5, width: 90 }} />
+                <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Within</div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {[50, 100, 250, 500, 1000].map(km => (
+                    <button type="button" key={km} onClick={() => setNewAlertRadiusKm(km)}
+                      style={{
+                        padding: '6px 10px', borderRadius: 6, fontSize: 12.5, fontWeight: 600, cursor: 'pointer',
+                        border: `1px solid ${newAlertRadiusKm === km ? C.blue : C.bdr}`,
+                        background: newAlertRadiusKm === km ? C.blue : '#fff', color: newAlertRadiusKm === km ? '#fff' : C.txt,
+                      }}>
+                      {km}km
+                    </button>
+                  ))}
+                  {/* Free-form custom value -- kept as a plain string while
+                      typing (not coerced through Number(...) || 100 on
+                      every keystroke) so clearing the field to type a new
+                      value doesn't snap back to 100 mid-edit, which is
+                      exactly the bug reported: every edit attempt collapsed
+                      back to the 100 default. Only parsed to a number (and
+                      only then defaulted) on blur. */}
+                  <input type="number" min={1} placeholder="custom"
+                    value={newAlertRadiusKm}
+                    onChange={e => setNewAlertRadiusKm(e.target.value === '' ? '' : e.target.value)}
+                    onBlur={() => setNewAlertRadiusKm(prev => Number(prev) > 0 ? Number(prev) : 100)}
+                    style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5, width: 80 }} />
+                </div>
               </div>
             )}
           </div>
