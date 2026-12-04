@@ -40,7 +40,7 @@ function sourceLink(row) {
 function shareMessage(row) {
   const link = sourceLink(row);
   const lines = [
-    identifyProduct(materialDescrOf(row), row.category) || materialDescrOf(row) || `Lot ${row.lot_no}`,
+    conciseProductOf(row),
     `Qty: ${formatQtyUnit(row.qty_unit) || '-'}`,
     `Location: ${row.location || describeLocation(row.railway, row.depot) || '-'}`,
     `Auction: ${row.next_auction || '-'}`,
@@ -402,6 +402,14 @@ function materialDescrOf(row) {
   return tmsDescriptionSummary(parsedTmsItems(row)) || row.material_descr;
 }
 
+// The short product label mobile cards show in place of the full material
+// description (e.g. "60kg Cut Rail below 1 Mtr" instead of the raw
+// catalogue text) -- same fallback chain as shareMessage's own inline use,
+// pulled out here so print views can show the identical concise wording.
+function conciseProductOf(row) {
+  return identifyProduct(materialDescrOf(row), row.category) || materialDescrOf(row) || `Lot ${row.lot_no}`;
+}
+
 function buildDetailRows(row) {
   const entries = Object.entries(row.detail || {});
   if (entries.length) {
@@ -611,6 +619,60 @@ const WATCHLIST_PRINT_COLUMNS = [
   { header: 'Target Rate', get: r => r.target_rate || '' },
   { header: 'Landing Cost', get: (r) => { const c = landingCost(r); return c === null ? '' : c.toFixed(2); } },
 ];
+
+// Same table as WATCHLIST_PRINT_COLUMNS, but "Material Descr." shows the
+// short identifyProduct label (e.g. "60kg Cut Rail below 1 Mtr") instead
+// of the full raw catalogue text -- the "document" print option, matching
+// the concise wording the phone-view print and the mobile cards already
+// use, just as a table rather than stacked cards.
+const WATCHLIST_DOCUMENT_PRINT_COLUMNS = WATCHLIST_PRINT_COLUMNS.map(c =>
+  c.header === 'Material Descr.' ? { ...c, get: conciseProductOf } : c
+);
+
+// "Phone view" print option -- one stacked, concise card per lot (same
+// fields as MobileWatchlistCard/MobileCardTop: product, division/org,
+// location, status/team/target/landing, next auction) instead of a wide
+// table, so a printed/PDF'd watchlist reads the same way the app's own
+// mobile cards do rather than needing a landscape page to fit every
+// column.
+function printWatchlistPhoneView(title, rows) {
+  const win = window.open('', '_blank');
+  const cardsHtml = rows.map(r => {
+    const div = divisionOf(r);
+    const sub = subDivisionOf(r);
+    const cost = landingCost(r);
+    const days = daysToAuction(r.next_auction);
+    return `<div class="card">
+      <div class="row"><span class="source">${escapeHtml(r.source || 'IREPS')}</span><span class="qty">${escapeHtml(formatQtyUnit(r.qty_unit) || '-')}</span></div>
+      <div class="product">${escapeHtml(conciseProductOf(r))}</div>
+      ${div ? `<div class="sub">${escapeHtml(sub ? `${div} / ${sub}` : div)}</div>` : ''}
+      <div class="sub">${escapeHtml(r.location || describeLocation(r.railway, r.depot) || '-')}</div>
+      <div class="meta">
+        <span class="badge">${escapeHtml(r.watch_status || 'watching')}</span>
+        ${r.team ? `<span>${escapeHtml(r.team)}</span>` : ''}
+        ${r.target_rate ? `<span>Target: ${escapeHtml(r.target_rate)}</span>` : ''}
+        ${cost !== null ? `<span>Landing: ${cost.toFixed(2)}</span>` : ''}
+      </div>
+      <div class="auction">Auction: <b>${escapeHtml(r.next_auction || '-')}</b>${days !== null ? ` (${escapeHtml(formatDaysTo(days))})` : ''}</div>
+    </div>`;
+  }).join('');
+  win.document.write(`<!DOCTYPE html><html><head><title>${escapeHtml(title)}</title><style>
+    body{font-family:-apple-system,Segoe UI,Arial,sans-serif;color:#222;margin:1rem;max-width:420px}
+    h1{font-size:1.1rem}
+    .card{border:1px solid #999;border-radius:8px;padding:0.6rem 0.8rem;margin-bottom:0.6rem;font-size:0.82rem;break-inside:avoid}
+    .row{display:flex;justify-content:space-between;align-items:center;font-size:0.78rem;color:#555}
+    .product{font-weight:700;font-size:0.9rem;margin-top:0.2rem}
+    .sub{color:#555;margin-top:0.1rem}
+    .meta{display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.35rem;font-size:0.75rem;color:#555}
+    .badge{border:1px solid #999;border-radius:999px;padding:0.05rem 0.5rem}
+    .auction{margin-top:0.35rem;border-top:1px solid #ddd;padding-top:0.35rem;font-size:0.8rem}
+    </style></head><body>
+    <h1>${escapeHtml(title)} (${rows.length})</h1>
+    ${cardsHtml}
+    <script>window.onload = () => window.print();</script>
+    </body></html>`);
+  win.document.close();
+}
 
 async function printLotDetail(row) {
   row = await ensureDetail(row);
@@ -3432,15 +3494,29 @@ export default function App() {
       {activeTab === 'watchlist' && (<>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, margin: '0 0 10px' }}>
           <h2 style={{ fontSize: 15, margin: 0 }}>Watchlist ({bookmarks.length})</h2>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button disabled={!selectedWatch.size} onClick={() => printRows('Selected Watchlist Lots', WATCHLIST_PRINT_COLUMNS, visibleBookmarks.filter(b => selectedWatch.has(b.lot_no)))}
-              style={{ padding: '8px 16px', borderRadius: 6, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 13, cursor: selectedWatch.size ? 'pointer' : 'default', opacity: selectedWatch.size ? 1 : 0.5 }}>
-              Print selected ({selectedWatch.size})
-            </button>
-            <button disabled={!visibleBookmarks.length} onClick={() => printRows('Watchlist', WATCHLIST_PRINT_COLUMNS, visibleBookmarks)}
-              style={{ padding: '8px 16px', borderRadius: 6, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 13, cursor: visibleBookmarks.length ? 'pointer' : 'default', opacity: visibleBookmarks.length ? 1 : 0.5 }}>
-              Print all ({visibleBookmarks.length})
-            </button>
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: C.sub }}>Print selected ({selectedWatch.size}):</span>
+              <button disabled={!selectedWatch.size} onClick={() => printWatchlistPhoneView('Selected Watchlist Lots', visibleBookmarks.filter(b => selectedWatch.has(b.lot_no)))}
+                style={{ padding: '6px 12px', borderRadius: 6, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 12.5, cursor: selectedWatch.size ? 'pointer' : 'default', opacity: selectedWatch.size ? 1 : 0.5 }}>
+                Phone view
+              </button>
+              <button disabled={!selectedWatch.size} onClick={() => printRows('Selected Watchlist Lots', WATCHLIST_DOCUMENT_PRINT_COLUMNS, visibleBookmarks.filter(b => selectedWatch.has(b.lot_no)))}
+                style={{ padding: '6px 12px', borderRadius: 6, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 12.5, cursor: selectedWatch.size ? 'pointer' : 'default', opacity: selectedWatch.size ? 1 : 0.5 }}>
+                Document
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: C.sub }}>Print all ({visibleBookmarks.length}):</span>
+              <button disabled={!visibleBookmarks.length} onClick={() => printWatchlistPhoneView('Watchlist', visibleBookmarks)}
+                style={{ padding: '6px 12px', borderRadius: 6, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 12.5, cursor: visibleBookmarks.length ? 'pointer' : 'default', opacity: visibleBookmarks.length ? 1 : 0.5 }}>
+                Phone view
+              </button>
+              <button disabled={!visibleBookmarks.length} onClick={() => printRows('Watchlist', WATCHLIST_DOCUMENT_PRINT_COLUMNS, visibleBookmarks)}
+                style={{ padding: '6px 12px', borderRadius: 6, border: `1px solid ${C.bdr}`, background: '#fff', fontSize: 12.5, cursor: visibleBookmarks.length ? 'pointer' : 'default', opacity: visibleBookmarks.length ? 1 : 0.5 }}>
+                Document
+              </button>
+            </div>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 4, marginBottom: 14 }}>
