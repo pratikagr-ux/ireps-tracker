@@ -298,22 +298,37 @@ function lotMatchesAlertRule(row, rule) {
 // "60kg" alone also matching 60kg sleepers, not just 60kg rail), the fix is
 // to make the saved keyword itself more specific ("60kg rail"), not to
 // loosen this check further.
-// Exception: a phrase containing a digit (e.g. "90 R", "60 Kg") is a tight
-// numeric/section code, not a reorderable description -- matching its words
-// independently let through anything with an unrelated number containing
-// the same digits as a substring (e.g. "160") plus a stray letter elsewhere
-// in the text. Those are required adjacent instead, mirrors send_alerts.py's
-// own _keyword_expr exactly so the Dashboard's "Filter by alert" display
-// agrees with what actually fires a WhatsApp/push alert.
+// Each word is still required to appear as its own token, not as a buried
+// substring -- a short word like "r" or "50" matched anywhere at all let
+// unrelated text through (e.g. keyword "50 r" matching "...150X150 MM 1008
+// MR..." purely because "150" contains "50" and "MR" contains "r"). A word
+// is "its own token" when the character just before/after it isn't of the
+// same kind (digit next to digit, or letter next to letter) -- so "50"
+// still correctly matches inside "60KG" immediately followed by no space
+// ("50" bounded by a space and a letter), just not inside a longer number
+// like "150", and "r" still matches "90 R" but not inside "MR".
+function wordBoundaryIncludes(text, word) {
+  if (!word) return false;
+  const firstIsDigit = /[0-9]/.test(word[0]);
+  const lastIsDigit = /[0-9]/.test(word[word.length - 1]);
+  let from = 0;
+  for (;;) {
+    const idx = text.indexOf(word, from);
+    if (idx === -1) return false;
+    const before = idx > 0 ? text[idx - 1] : '';
+    const after = idx + word.length < text.length ? text[idx + word.length] : '';
+    const leftOk = !before || (firstIsDigit ? !/[0-9]/.test(before) : !/[a-z]/.test(before));
+    const rightOk = !after || (lastIsDigit ? !/[0-9]/.test(after) : !/[a-z]/.test(after));
+    if (leftOk && rightOk) return true;
+    from = idx + 1;
+  }
+}
 function matchingKeywordsFor(row, keywordList) {
   if (!keywordList || !keywordList.length) return [];
   const text = `${materialDescrOf(row) || ''} ${row.category || ''}`.toLowerCase();
   return keywordList.filter(k => {
-    const phrase = k.keyword.toLowerCase().trim();
-    const words = phrase.split(/\s+/).filter(Boolean);
-    if (!words.length) return false;
-    if (words.some(w => /\d/.test(w))) return text.includes(phrase);
-    return words.every(w => text.includes(w));
+    const words = k.keyword.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    return words.length > 0 && words.every(w => wordBoundaryIncludes(text, w));
   });
 }
 
@@ -2466,15 +2481,20 @@ export default function App() {
   };
 
   // On-demand "how many/which lots match this right now" check for a saved
-  // rule -- reuses fetchLots' own server-side keyword filtering (so it
-  // can't drift from what the Lots tab itself would find), then applies
-  // the same exclude/weight/location narrowing send_alerts.py does, so the
-  // count shown here is what would actually fire, not just a keyword hit.
+  // rule -- fetchLots' own server-side keyword filtering is a deliberately
+  // loose prefilter (see keywordExpr, dataClient.js), so re-validate with
+  // the precise, boundary-aware matchingKeywordsFor before applying the
+  // same exclude/weight/location narrowing send_alerts.py does, so the
+  // count shown here is what would actually fire, not just a loose hit.
   const loadAlertRuleMatches = async (rule) => {
     setAlertRuleMatches(prev => ({ ...prev, [rule.id]: 'loading' }));
     try {
       const rows = await DB.fetchLots({ anyKeywords: rule.keywords || [], sources: rule.sources || [], status: 'active', limit: 500 });
       let matched = rows.map(withLocation);
+      if (rule.keywords?.length) {
+        const includeList = rule.keywords.map(k => ({ keyword: k }));
+        matched = matched.filter(r => matchingKeywordsFor(r, includeList).length);
+      }
       if (rule.exclude_keywords?.length) {
         const excludeList = rule.exclude_keywords.map(k => ({ keyword: k }));
         matched = matched.filter(r => !matchingKeywordsFor(r, excludeList).length);

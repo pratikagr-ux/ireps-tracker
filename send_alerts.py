@@ -85,11 +85,16 @@ def rest_headers(service_key: str) -> dict[str, str]:
 # rule's `keywords` array is OR'd together (any one phrase is enough), and
 # each phrase's own words must ALL appear somewhere (material_descr,
 # category, or a TMS-lot's per-item breakdown), same semantics as the
-# Lots tab's own keyword chips.
+# Lots tab's own keyword chips. Deliberately loose (plain substring, no
+# word-boundary check) -- this is only ever a cheap server-side prefilter;
+# matching_lots_for_rule always re-validates with the precise, boundary-
+# aware matches_keyword_phrase (below) before deciding what actually
+# matched, so an over-inclusive prefilter here only costs a few extra rows
+# fetched, never a wrong final answer.
 def _keyword_expr(keyword: str) -> str | None:
     esc = lambda s: re.sub(r"[%,()]", "", s)
-    phrase = esc(keyword.strip())
-    words = [w for w in phrase.split() if w]
+    words = [esc(w) for w in keyword.strip().split()]
+    words = [w for w in words if w]
     if not words:
         return None
 
@@ -98,17 +103,6 @@ def _keyword_expr(keyword: str) -> str | None:
 
     if len(words) == 1:
         return term_for(words[0])
-    # A phrase containing a digit (e.g. "60 Kg", "90 R") is a tight numeric/
-    # section code, not a reorderable description -- matching its words
-    # independently anywhere in the text is what let unrelated lots through
-    # (any other number containing "60" as a substring, like "160", plus any
-    # stray "R" elsewhere). Require it adjacent instead, same spacing as
-    # typed. A plain-word phrase ("cut rail") keeps the looser word-order-
-    # independent match below -- IREPS's own wording order varies ("RAIL
-    # 52KG" vs "52KG RAIL"), so requiring the exact phrase missed real
-    # matches there.
-    if any(any(ch.isdigit() for ch in w) for w in words):
-        return term_for(phrase)
     return "and(" + ",".join(f"or({term_for(w)})" for w in words) + ")"
 
 
@@ -171,18 +165,40 @@ def lot_location_matches(row: dict, location_keyword: str, radius_km: int) -> bo
     return km_between(lot_coords[0], lot_coords[1], target_coords[0], target_coords[1]) <= radius_km
 
 
-def matches_keyword_phrase(row: dict, keyword: str) -> bool:
-    """Mirrors App.jsx's matchingKeywordsFor/_keyword_expr above: a digit-
-    bearing phrase (a code like "90 R") must appear adjacent; a plain-word
-    phrase matches with its words in any order, anywhere in the text."""
-    text = f"{row.get('material_descr') or ''} {row.get('category') or ''}".lower()
-    phrase = keyword.lower().strip()
-    words = [w for w in phrase.split() if w]
-    if not words:
+def _word_boundary_in(text: str, word: str) -> bool:
+    """Whether `word` appears in `text` as its own token, not buried inside
+    a longer one -- a plain substring check let "50" match inside "150" and
+    "r" match inside "mr" (both ANDed independently for keyword "50 r", so a
+    "Steel Blooms... 150X150 MM 1008 MR" lot falsely matched it). A
+    boundary holds when the character just before/after the match isn't of
+    the same kind (digit next to digit, or letter next to letter) -- so
+    "50" still matches inside "60kg" ('g' isn't a digit) but not "150", and
+    "r" still matches "90 r" but not "mr"."""
+    if not word:
         return False
-    if any(any(ch.isdigit() for ch in w) for w in words):
-        return phrase in text
-    return all(w in text for w in words)
+    first_is_digit = word[0].isdigit()
+    last_is_digit = word[-1].isdigit()
+    start = 0
+    while True:
+        idx = text.find(word, start)
+        if idx == -1:
+            return False
+        before = text[idx - 1] if idx > 0 else ""
+        after = text[idx + len(word)] if idx + len(word) < len(text) else ""
+        left_ok = not before or (not before.isdigit() if first_is_digit else not before.isalpha())
+        right_ok = not after or (not after.isdigit() if last_is_digit else not after.isalpha())
+        if left_ok and right_ok:
+            return True
+        start = idx + 1
+
+
+def matches_keyword_phrase(row: dict, keyword: str) -> bool:
+    """Mirrors App.jsx's matchingKeywordsFor: every word in the phrase must
+    appear as its own token somewhere in material_descr + category (not
+    necessarily adjacent, word order doesn't matter), case-insensitive."""
+    text = f"{row.get('material_descr') or ''} {row.get('category') or ''}".lower()
+    words = [w for w in keyword.lower().split() if w]
+    return bool(words) and all(_word_boundary_in(text, w) for w in words)
 
 
 def matching_lots_for_rule(base_url: str, headers: dict, rule: dict) -> list[dict]:
@@ -196,6 +212,13 @@ def matching_lots_for_rule(base_url: str, headers: dict, rule: dict) -> list[dic
     if sources:
         params["source"] = "in.({})".format(",".join(sources))
     rows = fetch_all(base_url, headers, "lots", LOT_SELECT_FIELDS, params)
+
+    # keywords_or_expr above is a deliberately loose prefilter (see its own
+    # comment) -- re-validate with the precise, boundary-aware check before
+    # deciding what actually matched.
+    keywords = rule.get("keywords") or []
+    if keywords:
+        rows = [r for r in rows if any(matches_keyword_phrase(r, k) for k in keywords)]
 
     exclude_keywords = rule.get("exclude_keywords") or []
     if exclude_keywords:

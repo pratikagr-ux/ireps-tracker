@@ -58,21 +58,23 @@ function excludeTestRailways(q) {
 // A one-word keyword is just that word, same as before. Multiple keywords'
 // expressions are joined with a plain comma (PostgREST or-of-or), matching
 // a lot that satisfies any one of them.
+// Deliberately loose (plain substring, no word-boundary check) -- a
+// multi-word keyword's words can land in any order/column (see below), and
+// doing that precisely server-side would need regex alternation groups
+// PostgREST's own or()/and() composite syntax can't safely carry. Anything
+// that fetches actual rows (not just a count) re-validates them against the
+// precise, boundary-aware matchingKeywordsFor afterward (App.jsx), so this
+// being over-inclusive only ever costs a few extra rows fetched, never a
+// wrong final answer there. The count-only queries below (fetchSourceCounts
+// et al, used for the Dashboard's keyword tile numbers) have no such
+// re-check and inherit this prefilter's own looseness -- same precision
+// that feature has always had.
 function keywordExpr(keyword) {
   const esc = (s) => s.replace(/[%,()]/g, '');
-  const phrase = esc(keyword.trim());
-  const words = phrase.split(/\s+/).filter(Boolean);
+  const words = keyword.trim().split(/\s+/).map(esc).filter(Boolean);
   if (!words.length) return null;
   const termFor = (w) => `material_descr.ilike.%${w}%,category.ilike.%${w}%,detail->>"TMS Items".ilike.%${w}%`;
   if (words.length === 1) return termFor(words[0]);
-  // A digit-bearing phrase ("90 R", "60 Kg") is a tight numeric/section
-  // code, not a reorderable description -- matching its words
-  // independently let through anything with an unrelated number
-  // containing the same digits as a substring plus a stray letter
-  // elsewhere. Require it adjacent instead, mirrors App.jsx's
-  // matchingKeywordsFor and send_alerts.py's _keyword_expr exactly, so
-  // every place that filters by keyword agrees on what matches.
-  if (words.some(w => /\d/.test(w))) return termFor(phrase);
   return `and(${words.map(w => `or(${termFor(w)})`).join(',')})`;
 }
 function keywordsOrExpr(keywords) {
