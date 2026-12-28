@@ -60,10 +60,19 @@ function excludeTestRailways(q) {
 // a lot that satisfies any one of them.
 function keywordExpr(keyword) {
   const esc = (s) => s.replace(/[%,()]/g, '');
-  const words = keyword.trim().split(/\s+/).map(esc).filter(Boolean);
+  const phrase = esc(keyword.trim());
+  const words = phrase.split(/\s+/).filter(Boolean);
   if (!words.length) return null;
   const termFor = (w) => `material_descr.ilike.%${w}%,category.ilike.%${w}%,detail->>"TMS Items".ilike.%${w}%`;
   if (words.length === 1) return termFor(words[0]);
+  // A digit-bearing phrase ("90 R", "60 Kg") is a tight numeric/section
+  // code, not a reorderable description -- matching its words
+  // independently let through anything with an unrelated number
+  // containing the same digits as a substring plus a stray letter
+  // elsewhere. Require it adjacent instead, mirrors App.jsx's
+  // matchingKeywordsFor and send_alerts.py's _keyword_expr exactly, so
+  // every place that filters by keyword agrees on what matches.
+  if (words.some(w => /\d/.test(w))) return termFor(phrase);
   return `and(${words.map(w => `or(${termFor(w)})`).join(',')})`;
 }
 function keywordsOrExpr(keywords) {

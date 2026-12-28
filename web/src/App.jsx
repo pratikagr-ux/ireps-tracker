@@ -1715,6 +1715,12 @@ export default function App() {
   const [newAlertSources, setNewAlertSources] = useState(new Set());
   const [newAlertWhatsappNumbers, setNewAlertWhatsappNumbers] = useState([]);
   const [newAlertWhatsappInput, setNewAlertWhatsappInput] = useState('');
+  const [editingAlertRuleId, setEditingAlertRuleId] = useState(null);
+  // ruleId -> 'loading' | 'error' | matched rows -- fetched on demand (not
+  // kept live), since it's just for a human to sanity-check a rule, not a
+  // persistent view.
+  const [alertRuleMatches, setAlertRuleMatches] = useState({});
+  const [expandedAlertRuleMatches, setExpandedAlertRuleMatches] = useState(new Set());
   // 'default' (not asked yet) / 'granted' / 'denied' -- Notification.
   // permission itself, mirrored into state since the Notification API
   // doesn't re-render React on its own when it changes.
@@ -2411,30 +2417,91 @@ export default function App() {
     setNewAlertWhatsappInput('');
   };
 
+  const resetNewAlertForm = () => {
+    setEditingAlertRuleId(null);
+    setNewAlertName(''); setNewAlertKeywords([]); setNewAlertKeywordInput('');
+    setNewAlertExcludeKeywords([]); setNewAlertExcludeKeywordInput('');
+    setNewAlertMinWeight(0); setNewAlertLocationKeyword(''); setNewAlertRadiusKm(100); setNewAlertSources(new Set());
+    setNewAlertWhatsappNumbers([]); setNewAlertWhatsappInput('');
+  };
+
+  const startEditAlertRule = (rule) => {
+    setEditingAlertRuleId(rule.id);
+    setNewAlertName(rule.name || '');
+    setNewAlertKeywords(rule.keywords || []); setNewAlertKeywordInput('');
+    setNewAlertExcludeKeywords(rule.exclude_keywords || []); setNewAlertExcludeKeywordInput('');
+    setNewAlertMinWeight(rule.min_weight_mt || 0);
+    setNewAlertLocationKeyword(rule.location_keyword || '');
+    setNewAlertRadiusKm(rule.radius_km || 100);
+    setNewAlertSources(new Set(rule.sources || []));
+    setNewAlertWhatsappNumbers(rule.whatsapp_numbers || []); setNewAlertWhatsappInput('');
+  };
+
   const saveNewAlertRule = async (e) => {
     e.preventDefault();
     if (!newAlertKeywords.length && !newAlertLocationKeyword.trim() && !newAlertMinWeight) return;
     const name = newAlertName.trim() || newAlertKeywords.join(', ') || newAlertLocationKeyword.trim() || 'Alert';
+    const fields = {
+      name,
+      keywords: newAlertKeywords,
+      exclude_keywords: newAlertExcludeKeywords.length ? newAlertExcludeKeywords : null,
+      min_weight_mt: newAlertMinWeight,
+      location_keyword: newAlertLocationKeyword.trim() || null,
+      radius_km: Number(newAlertRadiusKm) > 0 ? Number(newAlertRadiusKm) : 100,
+      sources: newAlertSources.size ? [...newAlertSources] : null,
+      whatsapp_numbers: newAlertWhatsappNumbers.length ? newAlertWhatsappNumbers : null,
+    };
     try {
-      await DB.addAlertRule({
-        name,
-        keywords: newAlertKeywords,
-        exclude_keywords: newAlertExcludeKeywords.length ? newAlertExcludeKeywords : null,
-        min_weight_mt: newAlertMinWeight,
-        location_keyword: newAlertLocationKeyword.trim() || null,
-        radius_km: Number(newAlertRadiusKm) > 0 ? Number(newAlertRadiusKm) : 100,
-        sources: newAlertSources.size ? [...newAlertSources] : null,
-        whatsapp_numbers: newAlertWhatsappNumbers.length ? newAlertWhatsappNumbers : null,
-        active: true,
-      });
+      if (editingAlertRuleId) {
+        await DB.updateAlertRule(editingAlertRuleId, fields);
+        setAlertRuleMatches(prev => { const next = { ...prev }; delete next[editingAlertRuleId]; return next; });
+      } else {
+        await DB.addAlertRule({ ...fields, active: true });
+      }
       await loadAlertRules();
-      setNewAlertName(''); setNewAlertKeywords([]); setNewAlertKeywordInput('');
-      setNewAlertExcludeKeywords([]); setNewAlertExcludeKeywordInput('');
-      setNewAlertMinWeight(0); setNewAlertLocationKeyword(''); setNewAlertRadiusKm(100); setNewAlertSources(new Set());
-      setNewAlertWhatsappNumbers([]); setNewAlertWhatsappInput('');
+      resetNewAlertForm();
     } catch (e) {
       setErr(e.message || String(e));
     }
+  };
+
+  // On-demand "how many/which lots match this right now" check for a saved
+  // rule -- reuses fetchLots' own server-side keyword filtering (so it
+  // can't drift from what the Lots tab itself would find), then applies
+  // the same exclude/weight/location narrowing send_alerts.py does, so the
+  // count shown here is what would actually fire, not just a keyword hit.
+  const loadAlertRuleMatches = async (rule) => {
+    setAlertRuleMatches(prev => ({ ...prev, [rule.id]: 'loading' }));
+    try {
+      const rows = await DB.fetchLots({ anyKeywords: rule.keywords || [], sources: rule.sources || [], status: 'active', limit: 500 });
+      let matched = rows.map(withLocation);
+      if (rule.exclude_keywords?.length) {
+        const excludeList = rule.exclude_keywords.map(k => ({ keyword: k }));
+        matched = matched.filter(r => !matchingKeywordsFor(r, excludeList).length);
+      }
+      if (rule.min_weight_mt) {
+        matched = matched.filter(r => { const mt = qtyInMt(r.qty_unit); return mt !== null && mt >= rule.min_weight_mt; });
+      }
+      if (rule.location_keyword) {
+        matched = matched.filter(r => lotMatchesLocationKeyword(r, rule.location_keyword, rule.radius_km || 100));
+      }
+      setAlertRuleMatches(prev => ({ ...prev, [rule.id]: matched }));
+    } catch (e) {
+      setAlertRuleMatches(prev => ({ ...prev, [rule.id]: 'error' }));
+    }
+  };
+
+  const toggleAlertRuleMatches = (rule) => {
+    setExpandedAlertRuleMatches(prev => {
+      const next = new Set(prev);
+      if (next.has(rule.id)) {
+        next.delete(rule.id);
+      } else {
+        next.add(rule.id);
+        if (!alertRuleMatches[rule.id]) void loadAlertRuleMatches(rule);
+      }
+      return next;
+    });
   };
 
   const toggleAlertRuleActive = async (rule) => {
@@ -3177,7 +3244,10 @@ export default function App() {
             </div>
           </div>
 
-          <button type="submit" style={{ ...smallBtn, alignSelf: 'flex-start' }}>Save alert</button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="submit" style={{ ...smallBtn, alignSelf: 'flex-start' }}>{editingAlertRuleId ? 'Update alert' : 'Save alert'}</button>
+            {editingAlertRuleId && <button type="button" onClick={resetNewAlertForm} style={{ ...smallBtn, alignSelf: 'flex-start' }}>Cancel edit</button>}
+          </div>
         </form>
 
         <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 6 }}>Saved alerts</div>
@@ -3185,31 +3255,64 @@ export default function App() {
           <div style={{ fontSize: 12.5, color: C.sub }}>No alerts yet — create one above.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {alertRules.map(rule => (
+            {alertRules.map(rule => {
+              const expanded = expandedAlertRuleMatches.has(rule.id);
+              const matches = alertRuleMatches[rule.id];
+              return (
               <div key={rule.id} style={{
                 background: C.surf, borderRadius: 10, border: `1px solid ${C.bdr}`, boxShadow: '0 1px 3px rgba(15,23,42,0.05)',
-                padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+                padding: '10px 14px',
                 opacity: rule.active ? 1 : 0.55,
               }}>
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 13 }}>{rule.name}</div>
-                  <div style={{ fontSize: 11.5, color: C.sub, marginTop: 2 }}>
-                    {[
-                      rule.keywords?.length ? rule.keywords.join(' / ') : null,
-                      rule.exclude_keywords?.length ? `not: ${rule.exclude_keywords.join(' / ')}` : null,
-                      rule.min_weight_mt ? `${rule.min_weight_mt}+ MT` : null,
-                      rule.location_keyword ? `within ${rule.radius_km}km of ${rule.location_keyword}` : null,
-                      rule.sources?.length ? rule.sources.join(', ') : 'all sources',
-                      rule.whatsapp_numbers?.length ? `WhatsApp: ${rule.whatsapp_numbers.join(', ')}` : null,
-                    ].filter(Boolean).join(' · ')}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>{rule.name}</div>
+                    <div style={{ fontSize: 11.5, color: C.sub, marginTop: 2 }}>
+                      {[
+                        rule.keywords?.length ? rule.keywords.join(' / ') : null,
+                        rule.exclude_keywords?.length ? `not: ${rule.exclude_keywords.join(' / ')}` : null,
+                        rule.min_weight_mt ? `${rule.min_weight_mt}+ MT` : null,
+                        rule.location_keyword ? `within ${rule.radius_km}km of ${rule.location_keyword}` : null,
+                        rule.sources?.length ? rule.sources.join(', ') : 'all sources',
+                        rule.whatsapp_numbers?.length ? `WhatsApp: ${rule.whatsapp_numbers.join(', ')}` : null,
+                      ].filter(Boolean).join(' · ')}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <button onClick={() => toggleAlertRuleMatches(rule)} style={smallBtn}>
+                      {expanded ? 'Hide matches' : Array.isArray(matches) ? `Matches (${matches.length})` : 'Show matches'}
+                    </button>
+                    <button onClick={() => startEditAlertRule(rule)} style={smallBtn}>Edit</button>
+                    <button onClick={() => toggleAlertRuleActive(rule)} style={smallBtn}>{rule.active ? 'Pause' : 'Resume'}</button>
+                    <button onClick={() => removeAlertRule(rule.id)} style={{ ...smallBtn, color: C.red }}>Delete</button>
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                  <button onClick={() => toggleAlertRuleActive(rule)} style={smallBtn}>{rule.active ? 'Pause' : 'Resume'}</button>
-                  <button onClick={() => removeAlertRule(rule.id)} style={{ ...smallBtn, color: C.red }}>Delete</button>
-                </div>
+                {expanded && (
+                  <div style={{ marginTop: 10, borderTop: `1px solid ${C.bdr}`, paddingTop: 8 }}>
+                    {matches === 'loading' && <div style={{ fontSize: 12, color: C.sub }}>Checking current lots…</div>}
+                    {matches === 'error' && <div style={{ fontSize: 12, color: C.red }}>Couldn't check matches -- try again.</div>}
+                    {Array.isArray(matches) && !matches.length && <div style={{ fontSize: 12, color: C.sub }}>No active lots match this right now.</div>}
+                    {Array.isArray(matches) && !!matches.length && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {matches.map(r => {
+                          const mt = qtyInMt(r.qty_unit);
+                          const days = daysToAuction(r.next_auction);
+                          return (
+                            <div key={r.lot_no} style={{ fontSize: 12, display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                              <span>{conciseProductOf(r)} -- {r.location || '-'}</span>
+                              <span style={{ color: C.sub, flexShrink: 0 }}>
+                                {mt !== null ? `${mt.toFixed(2)} MT` : r.qty_unit} · {r.next_auction || '-'}{days !== null ? ` (${formatDaysTo(days)})` : ''}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </>)}
