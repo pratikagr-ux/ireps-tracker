@@ -338,6 +338,7 @@ create table if not exists alert_rules (
   user_id uuid not null references auth.users(id) on delete cascade,
   name text not null,
   keywords text[] not null default '{}',
+  exclude_keywords text[], -- any one matching (same word-match rules as keywords) skips the lot
   min_weight_mt int not null default 0,
   location_keyword text,
   radius_km int not null default 100,
@@ -388,7 +389,17 @@ create table if not exists whatsapp_outbox (
   to_phone text not null,
   message text not null,
   created_at timestamptz not null default now(),
-  sent_at timestamptz
+  sent_at timestamptz,
+  -- A PDF lot catalogue to send alongside the message, base64-encoded (the
+  -- Mac-side poller sends it as a WhatsApp document, captioned with
+  -- `message`). Null = plain text, same as before this column existed.
+  attachment_base64 text,
+  attachment_filename text
 );
+
+-- Phase 18: an alert rule can also list keywords that rule OUT a lot even
+-- when the keywords/location/weight above match it -- e.g. "sleeper" so a
+-- rail-weight keyword like "60 Kg" doesn't also catch 60kg PSC sleepers.
+alter table alert_rules add column if not exists exclude_keywords text[];
 
 alter table whatsapp_outbox enable row level security;

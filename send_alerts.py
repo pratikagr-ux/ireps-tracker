@@ -21,14 +21,23 @@ Usage: .venv/bin/python send_alerts.py [--dry-run]
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import json
 import os
 import re
+import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import requests
 from pywebpush import WebPushException, webpush
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from location_lookup import km_between, resolve_place_coords, resolve_target_coords
 from net_retry import call_with_retry
@@ -38,7 +47,7 @@ REQUIRED_KEYS = ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY")
 DEFAULT_VAPID_KEY_PATH = Path(__file__).parent / "vapid_private.pem"
 DEFAULT_VAPID_CONTACT = "mailto:alerts@example.com"
 LOT_SELECT_FIELDS = (
-    "lot_no,lot_id,source,railway,depot,qty_unit,material_descr,category,next_auction,"
+    "lot_no,lot_id,source,railway,depot,qty_unit,material_descr,category,next_auction,detail,"
     'custodian:detail->>Custodian'
 )
 
@@ -79,8 +88,8 @@ def rest_headers(service_key: str) -> dict[str, str]:
 # Lots tab's own keyword chips.
 def _keyword_expr(keyword: str) -> str | None:
     esc = lambda s: re.sub(r"[%,()]", "", s)
-    words = [esc(w) for w in keyword.strip().split()]
-    words = [w for w in words if w]
+    phrase = esc(keyword.strip())
+    words = [w for w in phrase.split() if w]
     if not words:
         return None
 
@@ -89,6 +98,17 @@ def _keyword_expr(keyword: str) -> str | None:
 
     if len(words) == 1:
         return term_for(words[0])
+    # A phrase containing a digit (e.g. "60 Kg", "90 R") is a tight numeric/
+    # section code, not a reorderable description -- matching its words
+    # independently anywhere in the text is what let unrelated lots through
+    # (any other number containing "60" as a substring, like "160", plus any
+    # stray "R" elsewhere). Require it adjacent instead, same spacing as
+    # typed. A plain-word phrase ("cut rail") keeps the looser word-order-
+    # independent match below -- IREPS's own wording order varies ("RAIL
+    # 52KG" vs "52KG RAIL"), so requiring the exact phrase missed real
+    # matches there.
+    if any(any(ch.isdigit() for ch in w) for w in words):
+        return term_for(phrase)
     return "and(" + ",".join(f"or({term_for(w)})" for w in words) + ")"
 
 
@@ -151,6 +171,20 @@ def lot_location_matches(row: dict, location_keyword: str, radius_km: int) -> bo
     return km_between(lot_coords[0], lot_coords[1], target_coords[0], target_coords[1]) <= radius_km
 
 
+def matches_keyword_phrase(row: dict, keyword: str) -> bool:
+    """Mirrors App.jsx's matchingKeywordsFor/_keyword_expr above: a digit-
+    bearing phrase (a code like "90 R") must appear adjacent; a plain-word
+    phrase matches with its words in any order, anywhere in the text."""
+    text = f"{row.get('material_descr') or ''} {row.get('category') or ''}".lower()
+    phrase = keyword.lower().strip()
+    words = [w for w in phrase.split() if w]
+    if not words:
+        return False
+    if any(any(ch.isdigit() for ch in w) for w in words):
+        return phrase in text
+    return all(w in text for w in words)
+
+
 def matching_lots_for_rule(base_url: str, headers: dict, rule: dict) -> list[dict]:
     params = {"status": "eq.active", "change_tag": "in.(new,updated)"}
     or_expr = keywords_or_expr(rule.get("keywords") or [])
@@ -162,6 +196,10 @@ def matching_lots_for_rule(base_url: str, headers: dict, rule: dict) -> list[dic
     if sources:
         params["source"] = "in.({})".format(",".join(sources))
     rows = fetch_all(base_url, headers, "lots", LOT_SELECT_FIELDS, params)
+
+    exclude_keywords = rule.get("exclude_keywords") or []
+    if exclude_keywords:
+        rows = [r for r in rows if not any(matches_keyword_phrase(r, k) for k in exclude_keywords)]
 
     min_weight = rule.get("min_weight_mt") or 0
     if min_weight:
@@ -201,19 +239,233 @@ def notify(base_url: str, headers: dict, subs: list[dict], payload: dict, vapid_
                 print(f"  push FAILED ({exc}): {sub['endpoint'][:60]}...", file=sys.stderr)
 
 
+# Field pairs shown before the TMS Items table, in the same order IREPS's own
+# "Lot Details" popup uses -- two label/value pairs per row where the source
+# page puts them side by side, one full-width where it doesn't. A pair whose
+# first key is missing from `detail` is dropped entirely; a present second
+# key with no value still renders (matches a blank cell on the real page).
+DETAIL_FIELD_ROWS = [
+    ("Railway Unit/Depot", None),
+    ("Category/Part", "PL No"),
+    ("Aprx. Lot Qty./Sale Unit", "Deliverable Qty./Delivery Unit"),
+    ("Location", None),
+    ("State", None),
+    ("Custodian", "HSN code"),
+    ("Tax-Type", "GST Type"),
+    ("Tax", "Whether GST on Reverse Charge basis"),
+    ("CPCB/SPCB Certificate Required", "Book/PD Rate (Rs.)"),
+    ("Material Description", None),
+]
+DETAIL_FIELD_ROWS_AFTER_TMS = [
+    ("Total STD Lot-Weight in MT", "Qty. in Wheeler/4 Wheeler Units."),
+    ("Associated Accounting Unit Code", "Allocation"),
+    ("Associated Account Unit Name", None),
+    ("Special Conditions", None),
+    ("Excluded Items", None),
+]
+TMS_COLUMNS = [
+    ("sr_no", "SR.NO"), ("tms_lot_no", "TMS LOT NO"), ("description", "DESCRIPTION"),
+    ("qty_unit", "TMS LOT QTY/UNIT"), ("std_weight_mt", "STD WEIGHT_MT"), ("location", "LOCATION"),
+]
+# Keys DETAIL_FIELD_ROWS/DETAIL_FIELD_ROWS_AFTER_TMS already show -- anything
+# else in `detail` (a field IREPS added that this layout doesn't know about
+# yet) still gets appended at the end, so nothing is silently dropped.
+PROMOTED_DETAIL_KEYS = {k for pair in DETAIL_FIELD_ROWS + DETAIL_FIELD_ROWS_AFTER_TMS for k in pair if k} | {"TMS Items"}
+
+
+# A handful of IREPS fields (Location, Special Conditions) can run to
+# thousands of characters -- every KM-marker in a multi-segment lot, or the
+# full boilerplate auction terms -- which is what was pushing the PDF to 3
+# pages. Trimmed here to a length that's still a useful summary; the footer
+# already points to ireps.gov.in for the untruncated original.
+def shorten(value, max_chars: int = 220) -> str:
+    text = str(value)
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars].rstrip() + "… (see IREPS for full text)"
+
+
+def build_catalogue_pdf(lot: dict) -> bytes:
+    detail = lot.get("detail") or {}
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=12 * mm, bottomMargin=12 * mm, leftMargin=12 * mm, rightMargin=12 * mm)
+    styles = getSampleStyleSheet()
+    label_style = ParagraphStyle("label", parent=styles["Normal"], fontSize=8.5, fontName="Helvetica-Bold", leading=11)
+    value_style = ParagraphStyle("value", parent=styles["Normal"], fontSize=8.5, leading=11)
+    tiny_style = ParagraphStyle("tiny", parent=styles["Normal"], fontSize=7, leading=9)
+
+    elements: list = []
+
+    header = Table([[Paragraph("Lot Details", ParagraphStyle(
+        "header", parent=styles["Normal"], fontSize=11, fontName="Helvetica-Bold", textColor=colors.white,
+    ))]], colWidths=[182 * mm])
+    header.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#1f9fd6")),
+        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6), ("LEFTPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    elements.append(header)
+    elements.append(Spacer(1, 10))
+    elements.append(Paragraph(
+        f"<u><b>Lot No : {lot['lot_no']}</b></u>",
+        ParagraphStyle("lotno", parent=styles["Normal"], fontSize=11, alignment=1),
+    ))
+    elements.append(Spacer(1, 10))
+
+    def fallback(key: str) -> str:
+        # The handful of fields that aren't synced yet still have a flat
+        # lots.* column to fall back to, same pattern as build_detail_rows
+        # used before this layout -- everything else just reads from detail.
+        return {
+            "Railway Unit/Depot": f"{lot['railway']} / {lot.get('depot', '')}" if lot.get("railway") else "",
+            "Material Description": lot.get("material_descr") or "",
+            "Aprx. Lot Qty./Sale Unit": lot.get("qty_unit") or "",
+            "Category/Part": lot.get("category") or "",
+        }.get(key, "")
+
+    def field_rows_table(pairs: list[tuple[str, str | None]]) -> Table | None:
+        data = []
+        spans = []
+        for k1, k2 in pairs:
+            if k1 not in detail and not fallback(k1):
+                continue
+            v1 = shorten(detail.get(k1) if k1 in detail else fallback(k1))
+            if k2:
+                v2 = shorten(detail.get(k2, ""))
+                data.append([Paragraph(k1, label_style), Paragraph(v1, value_style),
+                             Paragraph(k2, label_style), Paragraph(v2, value_style)])
+            else:
+                row = len(data)
+                spans.append(("SPAN", (1, row), (3, row)))
+                data.append([Paragraph(k1, label_style), Paragraph(v1, value_style), "", ""])
+        if not data:
+            return None
+        table = Table(data, colWidths=[42 * mm, 49 * mm, 42 * mm, 49 * mm])
+        table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            *spans,
+        ]))
+        return table
+
+    top_table = field_rows_table(DETAIL_FIELD_ROWS)
+    if top_table:
+        elements.append(top_table)
+        elements.append(Spacer(1, 8))
+
+    tms_items = detail.get("TMS Items") or []
+    if tms_items:
+        tms_data = [[Paragraph(h, ParagraphStyle("tmshead", parent=styles["Normal"], fontSize=7.5, fontName="Helvetica-Bold")) for _, h in TMS_COLUMNS]]
+        for item in tms_items:
+            # location/description repeat the Location field and the lot's
+            # own Material Description shown above -- a short echo here is
+            # enough to tie the row back to them without re-paying their
+            # full length a second time.
+            tms_data.append([Paragraph(shorten(item.get(k, ""), max_chars=70), tiny_style) for k, _ in TMS_COLUMNS])
+        tms_table = Table(tms_data, colWidths=[12 * mm, 32 * mm, 56 * mm, 26 * mm, 22 * mm, 34 * mm])
+        tms_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e0eef7")),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        elements.append(tms_table)
+        elements.append(Spacer(1, 8))
+
+    after_table = field_rows_table(DETAIL_FIELD_ROWS_AFTER_TMS)
+    if after_table:
+        elements.append(after_table)
+        elements.append(Spacer(1, 8))
+
+    extra = [(k, v) for k, v in detail.items() if k not in PROMOTED_DETAIL_KEYS]
+    extra_table = field_rows_table([(k, None) for k, _ in extra]) if extra else None
+    if extra_table:
+        elements.append(extra_table)
+        elements.append(Spacer(1, 8))
+
+    elements.append(Paragraph(
+        f"Generated from publicly scraped {lot.get('source') or 'IREPS'} lot data. This is not an official IREPS document; "
+        "verify lot details on ireps.gov.in before bidding.",
+        ParagraphStyle("footer", parent=styles["Normal"], fontSize=7, textColor=colors.HexColor("#b91c1c")),
+    ))
+    doc.build(elements)
+    return buf.getvalue()
+
+
+FORMAT_LOT_SCRIPT = Path(__file__).parent / "scripts" / "format_lot_for_whatsapp.mjs"
+
+
+def format_auction_date(raw: str | None) -> str:
+    if not raw:
+        return "-"
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(raw, fmt).strftime("%d %b %Y, %I:%M %p")
+        except ValueError:
+            continue
+    return raw
+
+
+# The item name and deciphered custodian location are App.jsx/codes.js's own
+# logic (identifyProduct's product patterns, resolvePlace's custodian/depot/
+# city tables) -- shelled out to rather than kept as a second, Python port of
+# those tables that would silently drift out of sync with the app's own.
+def whatsapp_lot_fields(lot: dict) -> dict:
+    proc = subprocess.run(
+        ["node", str(FORMAT_LOT_SCRIPT)], input=json.dumps(lot),
+        capture_output=True, text=True, timeout=30, check=True,
+    )
+    return json.loads(proc.stdout)
+
+
+# Just the four things that matter at a glance: what it is, how much, where,
+# and when -- nothing else (no rule name, no boilerplate preamble).
+def build_whatsapp_caption(lot: dict) -> str:
+    fields = whatsapp_lot_fields(lot)
+    mt = qty_in_mt(lot.get("qty_unit"))
+    qty_text = f"{mt:.2f} MT" if mt is not None else (lot.get("qty_unit") or "-")
+    return (
+        f"*Item:* {fields['item']}\n"
+        f"*Qty:* {qty_text}\n"
+        f"*Location:* {fields['location'] or '-'}\n"
+        f"*Auction Date:* {format_auction_date(lot.get('next_auction'))}"
+    )
+
+
 # Queues one row per number into whatsapp_outbox -- delivery itself happens
 # outside Supabase (a linked WhatsApp device, via Baileys, polling this
 # table from a separate always-on process); this script never talks to
 # WhatsApp directly, same division of labour as `notify`'s own push
 # payload vs. the browser's service worker actually showing it.
-def queue_whatsapp(base_url: str, headers: dict, rule: dict, text: str, dry_run: bool) -> None:
+def queue_whatsapp(base_url: str, headers: dict, rule: dict, matches: list[dict], dry_run: bool) -> None:
+    # One PDF per message, not one per match -- a catalogue for the single
+    # lot driving this alert (the most recent match), same as a person
+    # forwarding "here's the listing" while the text covers how many more.
+    lot = matches[0] if matches else None
+    if lot is None:
+        return
+    attachment = None
+    try:
+        attachment = build_catalogue_pdf(lot)
+    except Exception as exc:  # pragma: no cover -- never let a PDF bug drop the text alert
+        print(f"  couldn't build catalogue PDF for {lot['lot_no']}: {exc}", file=sys.stderr)
+    try:
+        text = build_whatsapp_caption(lot)
+    except Exception as exc:
+        print(f"  couldn't build WhatsApp caption for {lot['lot_no']}, falling back to a plain summary: {exc}", file=sys.stderr)
+        text = f"*Item:* {lot.get('material_descr') or lot['lot_no']}\n*Auction Date:* {format_auction_date(lot.get('next_auction'))}"
     for number in rule.get("whatsapp_numbers") or []:
         if dry_run:
-            print(f"  [dry-run] would queue WhatsApp to {number}: {text}", file=sys.stderr)
+            suffix = f" + catalogue PDF for lot {lot['lot_no']}" if attachment else ""
+            print(f"  [dry-run] would queue WhatsApp to {number}: {text}{suffix}", file=sys.stderr)
             continue
+        payload = {"rule_id": rule["id"], "to_phone": number, "message": text}
+        if attachment:
+            payload["attachment_base64"] = base64.b64encode(attachment).decode("ascii")
+            payload["attachment_filename"] = f"lot_{lot['lot_no']}_catalogue.pdf"
         resp = call_with_retry(
             requests.post, f"{base_url}/rest/v1/whatsapp_outbox", headers=headers,
-            json={"rule_id": rule["id"], "to_phone": number, "message": text}, timeout=30,
+            json=payload, timeout=30,
         )
         resp.raise_for_status()
         print(f"  queued WhatsApp to {number}", file=sys.stderr)
@@ -255,7 +507,7 @@ def main():
             payload = {"title": f"Auction Tracker: {rule['name']}", "body": body, "url": "./"}
             notify(base_url, headers, subs, payload, vapid_key_path, vapid_contact, args.dry_run)
         if whatsapp_numbers:
-            queue_whatsapp(base_url, headers, rule, f"Auction Tracker: {rule['name']}\n{body}", args.dry_run)
+            queue_whatsapp(base_url, headers, rule, matches, args.dry_run)
     print("Done.", file=sys.stderr)
 
 

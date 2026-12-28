@@ -1,7 +1,7 @@
 // Ported from ireps_codes.py — static lookup tables for decoding IREPS
 // railway/production-unit codes and common depot abbreviations into
 // human-readable names and locations. Keep in sync with the Python version.
-import STATION_CODES from './stationCodes.json';
+import STATION_CODES from './stationCodes.json' with { type: 'json' };
 export const RAILWAY_LOCATIONS = {
   'BLW': ['Banaras Locomotive Works', 'Varanasi, Uttar Pradesh'],
   'CENTRAL RLY': ['Central Railway', 'Mumbai (CSMT), Maharashtra'],

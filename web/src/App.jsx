@@ -275,6 +275,7 @@ function lotMatchesLocationKeyword(row, keyword, radiusKm = LOCATION_KEYWORD_RAD
 function lotMatchesAlertRule(row, rule) {
   if (rule.sources?.length && !rule.sources.includes(row.source)) return false;
   if (rule.keywords?.length && !matchingKeywordsFor(row, rule.keywords.map(k => ({ keyword: k }))).length) return false;
+  if (rule.exclude_keywords?.length && matchingKeywordsFor(row, rule.exclude_keywords.map(k => ({ keyword: k }))).length) return false;
   if (rule.min_weight_mt) {
     const mt = qtyInMt(row.qty_unit);
     if (mt === null || mt < rule.min_weight_mt) return false;
@@ -297,12 +298,22 @@ function lotMatchesAlertRule(row, rule) {
 // "60kg" alone also matching 60kg sleepers, not just 60kg rail), the fix is
 // to make the saved keyword itself more specific ("60kg rail"), not to
 // loosen this check further.
+// Exception: a phrase containing a digit (e.g. "90 R", "60 Kg") is a tight
+// numeric/section code, not a reorderable description -- matching its words
+// independently let through anything with an unrelated number containing
+// the same digits as a substring (e.g. "160") plus a stray letter elsewhere
+// in the text. Those are required adjacent instead, mirrors send_alerts.py's
+// own _keyword_expr exactly so the Dashboard's "Filter by alert" display
+// agrees with what actually fires a WhatsApp/push alert.
 function matchingKeywordsFor(row, keywordList) {
   if (!keywordList || !keywordList.length) return [];
   const text = `${materialDescrOf(row) || ''} ${row.category || ''}`.toLowerCase();
   return keywordList.filter(k => {
-    const words = k.keyword.toLowerCase().split(/\s+/).filter(Boolean);
-    return words.length > 0 && words.every(w => text.includes(w));
+    const phrase = k.keyword.toLowerCase().trim();
+    const words = phrase.split(/\s+/).filter(Boolean);
+    if (!words.length) return false;
+    if (words.some(w => /\d/.test(w))) return text.includes(phrase);
+    return words.every(w => text.includes(w));
   });
 }
 
@@ -1696,6 +1707,8 @@ export default function App() {
   const [newAlertName, setNewAlertName] = useState('');
   const [newAlertKeywords, setNewAlertKeywords] = useState([]);
   const [newAlertKeywordInput, setNewAlertKeywordInput] = useState('');
+  const [newAlertExcludeKeywords, setNewAlertExcludeKeywords] = useState([]);
+  const [newAlertExcludeKeywordInput, setNewAlertExcludeKeywordInput] = useState('');
   const [newAlertMinWeight, setNewAlertMinWeight] = useState(0);
   const [newAlertLocationKeyword, setNewAlertLocationKeyword] = useState('');
   const [newAlertRadiusKm, setNewAlertRadiusKm] = useState(100);
@@ -2372,6 +2385,14 @@ export default function App() {
     setNewAlertKeywordInput('');
   };
 
+  const addAlertExcludeKeywordChip = (e) => {
+    e.preventDefault();
+    const kw = newAlertExcludeKeywordInput.trim();
+    if (!kw || newAlertExcludeKeywords.some(k => k.toLowerCase() === kw.toLowerCase())) { setNewAlertExcludeKeywordInput(''); return; }
+    setNewAlertExcludeKeywords([...newAlertExcludeKeywords, kw]);
+    setNewAlertExcludeKeywordInput('');
+  };
+
   // A bare 10-digit number is assumed Indian (prefixed "91") -- same
   // convention the WhatsApp-sending side (SaudaRates' listener.mjs,
   // chatOf) already applies, so a number saved here reaches the same chat
@@ -2398,6 +2419,7 @@ export default function App() {
       await DB.addAlertRule({
         name,
         keywords: newAlertKeywords,
+        exclude_keywords: newAlertExcludeKeywords.length ? newAlertExcludeKeywords : null,
         min_weight_mt: newAlertMinWeight,
         location_keyword: newAlertLocationKeyword.trim() || null,
         radius_km: Number(newAlertRadiusKm) > 0 ? Number(newAlertRadiusKm) : 100,
@@ -2407,6 +2429,7 @@ export default function App() {
       });
       await loadAlertRules();
       setNewAlertName(''); setNewAlertKeywords([]); setNewAlertKeywordInput('');
+      setNewAlertExcludeKeywords([]); setNewAlertExcludeKeywordInput('');
       setNewAlertMinWeight(0); setNewAlertLocationKeyword(''); setNewAlertRadiusKm(100); setNewAlertSources(new Set());
       setNewAlertWhatsappNumbers([]); setNewAlertWhatsappInput('');
     } catch (e) {
@@ -3044,6 +3067,22 @@ export default function App() {
           </div>
 
           <div>
+            <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Exclude keyword(s) (optional) -- any one matching skips the lot</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              {newAlertExcludeKeywords.map(kw => (
+                <span key={kw} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600, padding: '4px 6px 4px 10px', borderRadius: 999, background: `${C.red}1a`, color: C.red }}>
+                  {kw}
+                  <button type="button" onClick={() => setNewAlertExcludeKeywords(newAlertExcludeKeywords.filter(k => k !== kw))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.red, fontSize: 13, lineHeight: 1, padding: 0 }}>×</button>
+                </span>
+              ))}
+              <input value={newAlertExcludeKeywordInput} onChange={e => setNewAlertExcludeKeywordInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') addAlertExcludeKeywordChip(e); }}
+                placeholder="e.g. sleeper" style={{ padding: '5px 8px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5, width: 140 }} />
+              <button type="button" onClick={addAlertExcludeKeywordChip} style={smallBtn}>Add</button>
+            </div>
+          </div>
+
+          <div>
             <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Minimum weight</div>
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
               {[0, 50, 100, 150, 200, 300].map(mt => (
@@ -3061,9 +3100,19 @@ export default function App() {
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div>
-              <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Near this place (optional)</div>
-              <input value={newAlertLocationKeyword} onChange={e => setNewAlertLocationKeyword(e.target.value)} placeholder="e.g. Raipur"
-                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5, width: 140 }} />
+              <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>Location</div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button type="button" onClick={() => setNewAlertLocationKeyword('')}
+                  style={{
+                    padding: '6px 10px', borderRadius: 6, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap',
+                    border: `1px solid ${!newAlertLocationKeyword.trim() ? C.blue : C.bdr}`,
+                    background: !newAlertLocationKeyword.trim() ? C.blue : '#fff', color: !newAlertLocationKeyword.trim() ? '#fff' : C.txt,
+                  }}>
+                  Anywhere
+                </button>
+                <input value={newAlertLocationKeyword} onChange={e => setNewAlertLocationKeyword(e.target.value)} placeholder="e.g. Raipur"
+                  style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5, width: 140 }} />
+              </div>
             </div>
             {newAlertLocationKeyword.trim() && (
               <div>
@@ -3147,6 +3196,7 @@ export default function App() {
                   <div style={{ fontSize: 11.5, color: C.sub, marginTop: 2 }}>
                     {[
                       rule.keywords?.length ? rule.keywords.join(' / ') : null,
+                      rule.exclude_keywords?.length ? `not: ${rule.exclude_keywords.join(' / ')}` : null,
                       rule.min_weight_mt ? `${rule.min_weight_mt}+ MT` : null,
                       rule.location_keyword ? `within ${rule.radius_km}km of ${rule.location_keyword}` : null,
                       rule.sources?.length ? rule.sources.join(', ') : 'all sources',
