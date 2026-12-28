@@ -1700,6 +1700,8 @@ export default function App() {
   const [newAlertLocationKeyword, setNewAlertLocationKeyword] = useState('');
   const [newAlertRadiusKm, setNewAlertRadiusKm] = useState(100);
   const [newAlertSources, setNewAlertSources] = useState(new Set());
+  const [newAlertWhatsappNumbers, setNewAlertWhatsappNumbers] = useState([]);
+  const [newAlertWhatsappInput, setNewAlertWhatsappInput] = useState('');
   // 'default' (not asked yet) / 'granted' / 'denied' -- Notification.
   // permission itself, mirrored into state since the Notification API
   // doesn't re-render React on its own when it changes.
@@ -2370,6 +2372,24 @@ export default function App() {
     setNewAlertKeywordInput('');
   };
 
+  // A bare 10-digit number is assumed Indian (prefixed "91") -- same
+  // convention the WhatsApp-sending side (SaudaRates' listener.mjs,
+  // chatOf) already applies, so a number saved here reaches the same chat
+  // it would if typed into that config directly.
+  const normalizeWhatsappNumber = (raw) => {
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length === 10) return `91${digits}`;
+    return digits;
+  };
+
+  const addAlertWhatsappChip = (e) => {
+    e.preventDefault();
+    const num = normalizeWhatsappNumber(newAlertWhatsappInput);
+    if (!num || num.length < 11 || num.length > 15 || newAlertWhatsappNumbers.includes(num)) { setNewAlertWhatsappInput(''); return; }
+    setNewAlertWhatsappNumbers([...newAlertWhatsappNumbers, num]);
+    setNewAlertWhatsappInput('');
+  };
+
   const saveNewAlertRule = async (e) => {
     e.preventDefault();
     if (!newAlertKeywords.length && !newAlertLocationKeyword.trim() && !newAlertMinWeight) return;
@@ -2382,11 +2402,13 @@ export default function App() {
         location_keyword: newAlertLocationKeyword.trim() || null,
         radius_km: Number(newAlertRadiusKm) > 0 ? Number(newAlertRadiusKm) : 100,
         sources: newAlertSources.size ? [...newAlertSources] : null,
+        whatsapp_numbers: newAlertWhatsappNumbers.length ? newAlertWhatsappNumbers : null,
         active: true,
       });
       await loadAlertRules();
       setNewAlertName(''); setNewAlertKeywords([]); setNewAlertKeywordInput('');
       setNewAlertMinWeight(0); setNewAlertLocationKeyword(''); setNewAlertRadiusKm(100); setNewAlertSources(new Set());
+      setNewAlertWhatsappNumbers([]); setNewAlertWhatsappInput('');
     } catch (e) {
       setErr(e.message || String(e));
     }
@@ -3090,6 +3112,22 @@ export default function App() {
             </div>
           </div>
 
+          <div>
+            <div style={{ fontSize: 11, color: C.sub, fontWeight: 600, marginBottom: 4 }}>WhatsApp numbers (optional)</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              {newAlertWhatsappNumbers.map(num => (
+                <span key={num} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 600, padding: '4px 6px 4px 10px', borderRadius: 999, background: `${C.green}1a`, color: C.green }}>
+                  {num}
+                  <button type="button" onClick={() => setNewAlertWhatsappNumbers(newAlertWhatsappNumbers.filter(n => n !== num))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.green, fontSize: 13, lineHeight: 1, padding: 0 }}>×</button>
+                </span>
+              ))}
+              <input value={newAlertWhatsappInput} onChange={e => setNewAlertWhatsappInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') addAlertWhatsappChip(e); }}
+                placeholder="e.g. 9826129997" style={{ padding: '5px 8px', borderRadius: 6, border: `1px solid ${C.bdr}`, fontSize: 12.5, width: 140 }} />
+              <button type="button" onClick={addAlertWhatsappChip} style={smallBtn}>Add</button>
+            </div>
+          </div>
+
           <button type="submit" style={{ ...smallBtn, alignSelf: 'flex-start' }}>Save alert</button>
         </form>
 
@@ -3112,6 +3150,7 @@ export default function App() {
                       rule.min_weight_mt ? `${rule.min_weight_mt}+ MT` : null,
                       rule.location_keyword ? `within ${rule.radius_km}km of ${rule.location_keyword}` : null,
                       rule.sources?.length ? rule.sources.join(', ') : 'all sources',
+                      rule.whatsapp_numbers?.length ? `WhatsApp: ${rule.whatsapp_numbers.join(', ')}` : null,
                     ].filter(Boolean).join(' · ')}
                   </div>
                 </div>

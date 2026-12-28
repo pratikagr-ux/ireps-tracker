@@ -371,3 +371,24 @@ create policy "users manage their own push subscriptions"
   on push_subscriptions for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- Phase 17: WhatsApp delivery for alert rules -- an alert rule can also
+-- list WhatsApp numbers to message (in addition to, or instead of, push).
+-- Delivery itself happens outside Supabase (a linked WhatsApp device via
+-- Baileys, polling this table) -- send_alerts.py just drops pending
+-- messages here; it never talks to WhatsApp directly. No RLS policies on
+-- purpose: only the service-role key (send_alerts.py, and the WhatsApp
+-- poller) ever touches this table, so it's invisible to anon/authenticated
+-- by default, same as every other service-role-only write path here.
+alter table alert_rules add column if not exists whatsapp_numbers text[]; -- null = no WhatsApp delivery for this rule
+
+create table if not exists whatsapp_outbox (
+  id bigint generated always as identity primary key,
+  rule_id bigint references alert_rules(id) on delete cascade,
+  to_phone text not null,
+  message text not null,
+  created_at timestamptz not null default now(),
+  sent_at timestamptz
+);
+
+alter table whatsapp_outbox enable row level security;

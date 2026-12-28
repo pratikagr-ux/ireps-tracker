@@ -201,6 +201,24 @@ def notify(base_url: str, headers: dict, subs: list[dict], payload: dict, vapid_
                 print(f"  push FAILED ({exc}): {sub['endpoint'][:60]}...", file=sys.stderr)
 
 
+# Queues one row per number into whatsapp_outbox -- delivery itself happens
+# outside Supabase (a linked WhatsApp device, via Baileys, polling this
+# table from a separate always-on process); this script never talks to
+# WhatsApp directly, same division of labour as `notify`'s own push
+# payload vs. the browser's service worker actually showing it.
+def queue_whatsapp(base_url: str, headers: dict, rule: dict, text: str, dry_run: bool) -> None:
+    for number in rule.get("whatsapp_numbers") or []:
+        if dry_run:
+            print(f"  [dry-run] would queue WhatsApp to {number}: {text}", file=sys.stderr)
+            continue
+        resp = call_with_retry(
+            requests.post, f"{base_url}/rest/v1/whatsapp_outbox", headers=headers,
+            json={"rule_id": rule["id"], "to_phone": number, "message": text}, timeout=30,
+        )
+        resp.raise_for_status()
+        print(f"  queued WhatsApp to {number}", file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="Print what would be sent instead of actually pushing")
@@ -223,20 +241,21 @@ def main():
     print(f"Checking {len(rules)} alert rule(s)...", file=sys.stderr)
     for rule in rules:
         subs = subs_by_user.get(rule["user_id"], [])
-        if not subs:
-            continue  # no device to notify, no point matching lots
+        whatsapp_numbers = rule.get("whatsapp_numbers") or []
+        if not subs and not whatsapp_numbers:
+            continue  # nowhere to notify, no point matching lots
         matches = matching_lots_for_rule(base_url, headers, rule)
         if not matches:
             continue
         print(f"  rule '{rule['name']}' ({rule['user_id']}): {len(matches)} new/updated match(es)", file=sys.stderr)
         sample = ", ".join(m["lot_no"] for m in matches[:3])
         more = f" (+{len(matches) - 3} more)" if len(matches) > 3 else ""
-        payload = {
-            "title": f"Auction Tracker: {rule['name']}",
-            "body": f"{len(matches)} new/updated lot(s): {sample}{more}",
-            "url": "./",
-        }
-        notify(base_url, headers, subs, payload, vapid_key_path, vapid_contact, args.dry_run)
+        body = f"{len(matches)} new/updated lot(s): {sample}{more}"
+        if subs:
+            payload = {"title": f"Auction Tracker: {rule['name']}", "body": body, "url": "./"}
+            notify(base_url, headers, subs, payload, vapid_key_path, vapid_contact, args.dry_run)
+        if whatsapp_numbers:
+            queue_whatsapp(base_url, headers, rule, f"Auction Tracker: {rule['name']}\n{body}", args.dry_run)
     print("Done.", file=sys.stderr)
 
 
