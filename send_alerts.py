@@ -155,7 +155,9 @@ def matching_lots_for_rule(base_url: str, headers: dict, rule: dict) -> list[dic
     params = {"status": "eq.active", "change_tag": "in.(new,updated)"}
     or_expr = keywords_or_expr(rule.get("keywords") or [])
     if or_expr:
-        params["or"] = or_expr
+        # PostgREST needs the whole list in parentheses. supabase-js adds them
+        # for the app; a raw request without them is rejected with a 400.
+        params["or"] = f"({or_expr})"
     sources = rule.get("sources") or []
     if sources:
         params["source"] = "in.({})".format(",".join(sources))
