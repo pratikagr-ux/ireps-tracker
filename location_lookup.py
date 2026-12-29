@@ -103,6 +103,21 @@ def _lookup_code(key: str) -> tuple[float, float] | None:
     return None
 
 
+# A custodian/depot string sometimes spells a station's full NAME out
+# ("SSE/PWay/Kamptee") instead of its short CODE ("KP") -- _lookup_code
+# above only ever checks against codes (STATION_CODES' keys), so a lot
+# like that resolved to nothing even though "Kamptee" is right there in
+# the same dataset, just as a station's name (STATION_CODES' value[0]).
+# Multi-word place names are long and specific enough that, unlike a 2-3
+# letter code, they're in no real danger of colliding with an unrelated
+# English word the way CODE lookups can -- no NON_PLACE_WORDS-style
+# exclusion list needed here.
+_STATION_NAMES: dict[str, tuple[float, float]] = {}
+for _st in STATION_CODES.values():
+    if _st[0] and _st[2] is not None and _st[3] is not None:
+        _STATION_NAMES.setdefault(_st[0].strip().upper(), (_st[2], _st[3]))
+
+
 def resolve_place_coords(text: str | None) -> tuple[float, float] | None:
     """A lot's own coordinates, from its Custodian or Railway Unit/Depot
     text -- mirrors codes.js's resolvePlace (geocoding half only)."""
@@ -112,6 +127,10 @@ def resolve_place_coords(text: str | None) -> tuple[float, float] | None:
     tokens = [t for t in _TOKEN_SPLIT_RE.split(raw) if t]
     for token in reversed(tokens):
         hit = _lookup_code(token.upper())
+        if hit:
+            return hit
+    for token in reversed(tokens):
+        hit = _STATION_NAMES.get(token.upper())
         if hit:
             return hit
     # Run-together strings (no space/dash/slash at all) -- only checked

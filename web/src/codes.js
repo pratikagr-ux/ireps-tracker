@@ -316,6 +316,25 @@ function placeText({ name, state }) {
   return state ? `${name}, ${state}` : name;
 }
 
+// A custodian/depot string sometimes spells a station's full NAME out
+// ("SSE/PWay/Kamptee") instead of its short CODE ("KP") -- lookupCode
+// above only ever checks against codes (STATION_CODES' keys), so a lot
+// like that resolved to nothing even though "Kamptee" is right there in
+// the same dataset, just as a station's name (STATION_CODES' value[0]).
+// Multi-word place names are long and specific enough that, unlike a 2-3
+// letter code, they're in no real danger of colliding with an unrelated
+// English word the way code lookups can -- no NON_PLACE_WORDS-style
+// exclusion list needed here. Mirrors location_lookup.py's own
+// _STATION_NAMES exactly.
+const STATION_NAMES = {};
+for (const st of Object.values(STATION_CODES)) {
+  const [name, , lat, lon] = st;
+  if (name && lat != null && lon != null) {
+    const key = name.trim().toUpperCase();
+    if (!(key in STATION_NAMES)) STATION_NAMES[key] = { name, state: st[1] || '', lat, lon };
+  }
+}
+
 // The Location column wants a plain "City, State" (e.g. "SSE/PWAY/BG/PTK"
 // -> "Pathankot, Punjab"), not decipherCustodian's full department-by-
 // department expansion -- scans the custodian string's tokens from the end
@@ -330,6 +349,10 @@ export function resolvePlace(custodian) {
   const tokens = raw.split(/[\s\-/]+/).filter(Boolean);
   for (let i = tokens.length - 1; i >= 0; i--) {
     const hit = lookupCode(tokens[i].toUpperCase());
+    if (hit) return { ...hit, text: placeText(hit) };
+  }
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const hit = STATION_NAMES[tokens[i].toUpperCase()];
     if (hit) return { ...hit, text: placeText(hit) };
   }
   // Some custodian strings run every token together with no delimiter at
