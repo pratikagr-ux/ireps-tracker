@@ -276,6 +276,13 @@ function lotMatchesAlertRule(row, rule) {
   if (rule.sources?.length && !rule.sources.includes(row.source)) return false;
   if (rule.keywords?.length && !matchingKeywordsFor(row, rule.keywords.map(k => ({ keyword: k }))).length) return false;
   if (rule.exclude_keywords?.length && matchingKeywordsFor(row, rule.exclude_keywords.map(k => ({ keyword: k }))).length) return false;
+  // A flat per-row check, unlike send_alerts.py's own matching_lots_for_rule
+  // and the Alerts tab's "Show matches" (loadAlertRuleMatches, both of
+  // which group by custodian first) -- this one has no access to a lot's
+  // sibling lots at the same yard, so a rule meant to catch "150mt+ at the
+  // same yard, combined" will under-count here specifically. Good enough
+  // for this chip's "which of the rows already on screen" purpose; not the
+  // source of truth for whether an alert actually fires.
   if (rule.min_weight_mt) {
     const mt = qtyInMt(row.qty_unit);
     if (mt === null || mt < rule.min_weight_mt) return false;
@@ -323,12 +330,27 @@ function wordBoundaryIncludes(text, word) {
     from = idx + 1;
   }
 }
+// A rail weight/section code's own unit suffix -- IREPS always writes one
+// of these immediately after its number ("60 Kg", "90 R", "40 Lbs"), never
+// reordered or separated, unlike a descriptive word ("rail", "sleeper")
+// which can land anywhere relative to the number. That distinction matters
+// because a lot often bundles several different weights in one description
+// ("SCRAP 90 LBS, 52 KG, 60 KG...") -- independently matching "60" and
+// "lbs" there wrongly pairs the "60" from one clause with the "lbs" from
+// another. A bare letter ("r") has the same problem one level worse: it's
+// practically guaranteed to turn up somewhere in any lot's text by pure
+// coincidence (a stack reference like "BKTH-R5"), unrelated to the number
+// entirely. Mirrors send_alerts.py's own _UNIT_SUFFIX_WORDS exactly.
+const UNIT_SUFFIX_WORDS = new Set(['kg', 'kgs', 'r', 'lbs', 'lb']);
 function matchingKeywordsFor(row, keywordList) {
   if (!keywordList || !keywordList.length) return [];
   const text = `${materialDescrOf(row) || ''} ${row.category || ''}`.toLowerCase();
   return keywordList.filter(k => {
-    const words = k.keyword.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    return words.length > 0 && words.every(w => wordBoundaryIncludes(text, w));
+    const phrase = k.keyword.toLowerCase().trim();
+    const words = phrase.split(/\s+/).filter(Boolean);
+    if (!words.length) return false;
+    if (words.length > 1 && words.some(w => UNIT_SUFFIX_WORDS.has(w))) return wordBoundaryIncludes(text, phrase);
+    return words.every(w => wordBoundaryIncludes(text, w));
   });
 }
 
@@ -2500,7 +2522,19 @@ export default function App() {
         matched = matched.filter(r => !matchingKeywordsFor(r, excludeList).length);
       }
       if (rule.min_weight_mt) {
-        matched = matched.filter(r => { const mt = qtyInMt(r.qty_unit); return mt !== null && mt >= rule.min_weight_mt; });
+        // "At least Nmt" means the YARD's total, not each individual lot --
+        // mirrors send_alerts.py's own grouping (matching_lots_for_rule)
+        // since the same custodian often splits its scrap into several
+        // small lots that only clear the minimum combined.
+        const groups = new Map();
+        for (const r of matched) {
+          const key = r.custodian || r.depot || r.lot_no;
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(r);
+        }
+        matched = [...groups.values()]
+          .filter(group => group.reduce((sum, r) => sum + (qtyInMt(r.qty_unit) || 0), 0) >= rule.min_weight_mt)
+          .flat();
       }
       if (rule.location_keyword) {
         matched = matched.filter(r => lotMatchesLocationKeyword(r, rule.location_keyword, rule.radius_km || 100));

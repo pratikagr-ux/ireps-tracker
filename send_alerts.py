@@ -192,13 +192,51 @@ def _word_boundary_in(text: str, word: str) -> bool:
         start = idx + 1
 
 
+def _match_text(row: dict) -> str:
+    """Mirrors App.jsx's materialDescrOf: a TMS lot's own material_descr is
+    just boilerplate ("As per TMS lot details given.") -- the real content
+    is each per-item description inside detail['TMS Items'], so a keyword
+    check that only looked at material_descr/category silently never
+    matched any TMS lot at all (confirmed against the user's own Watchlist:
+    several bookmarked TMS lots genuinely say "Rail 60 Kg"/"Rail 52 Kg" in
+    their TMS Items, invisible without this)."""
+    tms_items = (row.get("detail") or {}).get("TMS Items") or []
+    descs = " ".join(dict.fromkeys(item.get("description") or "" for item in tms_items))
+    return f"{row.get('material_descr') or ''} {row.get('category') or ''} {descs}".lower()
+
+
+# A rail weight/section code's own unit suffix -- IREPS always writes one
+# of these immediately after its number ("60 Kg", "90 R", "40 Lbs"), never
+# reordered or separated, unlike a descriptive word ("rail", "sleeper")
+# which can land anywhere relative to the number. That distinction matters
+# because a lot often bundles several different weights in one description
+# ("SCRAP 90 LBS, 52 KG, 60 KG...") -- independently matching "60" and
+# "lbs" there wrongly pairs the "60" from one clause with the "lbs" from
+# another. A bare letter ("r") has the same problem one level worse: it's
+# practically guaranteed to turn up somewhere in any lot's text by pure
+# coincidence (a stack reference like "BKTH-R5"), unrelated to the number
+# entirely. Confirmed on real data: requiring a phrase using one of these
+# to match adjacent (as typed) instead of as independent words cut ~25
+# false matches down to the genuine ones, with the Watchlist's own
+# bookmarked lots unaffected (none of them use a weight+unit keyword this
+# way -- see matches_keyword_phrase's own history for how this was found).
+_UNIT_SUFFIX_WORDS = {"kg", "kgs", "r", "lbs", "lb"}
+
+
 def matches_keyword_phrase(row: dict, keyword: str) -> bool:
     """Mirrors App.jsx's matchingKeywordsFor: every word in the phrase must
-    appear as its own token somewhere in material_descr + category (not
-    necessarily adjacent, word order doesn't matter), case-insensitive."""
-    text = f"{row.get('material_descr') or ''} {row.get('category') or ''}".lower()
-    words = [w for w in keyword.lower().split() if w]
-    return bool(words) and all(_word_boundary_in(text, w) for w in words)
+    appear as its own token somewhere in the lot's text (not necessarily
+    adjacent, word order doesn't matter), case-insensitive -- except a
+    phrase using a unit-suffix word (_UNIT_SUFFIX_WORDS, above), which must
+    appear adjacent instead."""
+    text = _match_text(row)
+    phrase = keyword.lower().strip()
+    words = [w for w in phrase.split() if w]
+    if not words:
+        return False
+    if len(words) > 1 and any(w in _UNIT_SUFFIX_WORDS for w in words):
+        return _word_boundary_in(text, phrase)
+    return all(_word_boundary_in(text, w) for w in words)
 
 
 def matching_lots_for_rule(base_url: str, headers: dict, rule: dict) -> list[dict]:
@@ -224,9 +262,22 @@ def matching_lots_for_rule(base_url: str, headers: dict, rule: dict) -> list[dic
     if exclude_keywords:
         rows = [r for r in rows if not any(matches_keyword_phrase(r, k) for k in exclude_keywords)]
 
+    # "At least 150MT" means the YARD's total, not each individual lot --
+    # the same custodian (yard) often splits its scrap into several TMS/
+    # stack lots that are each small alone but substantial combined, and
+    # the user's own Watchlist confirms this: several bookmarked lots sit
+    # well under 150MT by themselves, but share a custodian code whose
+    # lots together clear it easily. Group by custodian (falling back to
+    # depot when a lot has none) and keep every lot in a group whose total
+    # clears the minimum, not just the ones that individually do.
     min_weight = rule.get("min_weight_mt") or 0
     if min_weight:
-        rows = [r for r in rows if (qty_in_mt(r.get("qty_unit")) or -1) >= min_weight]
+        groups: dict[str, list[dict]] = {}
+        for r in rows:
+            key = r.get("custodian") or r.get("depot") or r["lot_no"]
+            groups.setdefault(key, []).append(r)
+        rows = [r for key, group in groups.items() for r in group
+                if sum(qty_in_mt(g.get("qty_unit")) or 0 for g in group) >= min_weight]
 
     location_keyword = rule.get("location_keyword")
     if location_keyword:
