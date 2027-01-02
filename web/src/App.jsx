@@ -865,6 +865,9 @@ function WatchlistEditModal({ row, onSave, onClose }) {
     notes: row.notes || '',
     inspection_status: row.inspection_status || 'pending',
     inspection_notes: row.inspection_notes || '',
+    inspected_by: row.inspected_by || '',
+    lifted_by: row.lifted_by || '',
+    inspection_expense: row.inspection_expense || '',
     emd_required: !!row.emd_required,
     emd_amount: row.emd_amount || '',
     emd_paid: !!row.emd_paid,
@@ -874,6 +877,7 @@ function WatchlistEditModal({ row, onSave, onClose }) {
     last_bid: row.last_bid || '',
     sold_rate: row.sold_rate || '',
     won_by: row.won_by || '',
+    lost_reason: row.lost_reason || '',
   });
   const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setF(prev => ({ ...prev, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
@@ -926,6 +930,18 @@ function WatchlistEditModal({ row, onSave, onClose }) {
             <span style={label}>Inspection notes</span>
             <input value={f.inspection_notes} onChange={set('inspection_notes')} style={modalInput} />
           </label>
+          <label style={field}>
+            <span style={label}>Inspected by</span>
+            <input value={f.inspected_by} onChange={set('inspected_by')} style={modalInput} placeholder="Who went" />
+          </label>
+          <label style={field}>
+            <span style={label}>Lifted by</span>
+            <input value={f.lifted_by} onChange={set('lifted_by')} style={modalInput} placeholder="Who went" />
+          </label>
+          <label style={field}>
+            <span style={label}>Inspection expense</span>
+            <input value={f.inspection_expense} onChange={set('inspection_expense')} style={modalInput} />
+          </label>
         </div>
 
         <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 8 }}>EMD</div>
@@ -977,6 +993,10 @@ function WatchlistEditModal({ row, onSave, onClose }) {
             <span style={label}>Won by</span>
             <input value={f.won_by} onChange={set('won_by')} style={modalInput} placeholder="If not us" />
           </label>
+          <label style={field}>
+            <span style={label}>Lost reason</span>
+            <input value={f.lost_reason} onChange={set('lost_reason')} style={modalInput} placeholder="Why it didn't go our way" />
+          </label>
         </div>
 
         <div style={{ display: 'flex', gap: 8 }}>
@@ -1015,6 +1035,10 @@ function ExternalLotModal({ row, onSave, onClose }) {
     last_bid: row?.last_bid || '',
     sold_rate: row?.sold_rate || '',
     won_by: row?.won_by || '',
+    lost_reason: row?.lost_reason || '',
+    inspected_by: row?.inspected_by || '',
+    lifted_by: row?.lifted_by || '',
+    inspection_expense: row?.inspection_expense || '',
   });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -1117,6 +1141,18 @@ function ExternalLotModal({ row, onSave, onClose }) {
             <span style={label}>Inspection notes</span>
             <input value={f.inspection_notes} onChange={set('inspection_notes')} style={modalInput} />
           </label>
+          <label style={field}>
+            <span style={label}>Inspected by</span>
+            <input value={f.inspected_by} onChange={set('inspected_by')} style={modalInput} placeholder="Who went" />
+          </label>
+          <label style={field}>
+            <span style={label}>Lifted by</span>
+            <input value={f.lifted_by} onChange={set('lifted_by')} style={modalInput} placeholder="Who went" />
+          </label>
+          <label style={field}>
+            <span style={label}>Inspection expense</span>
+            <input value={f.inspection_expense} onChange={set('inspection_expense')} style={modalInput} />
+          </label>
         </div>
 
         <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 8 }}>EMD</div>
@@ -1167,6 +1203,10 @@ function ExternalLotModal({ row, onSave, onClose }) {
           <label style={field}>
             <span style={label}>Won by</span>
             <input value={f.won_by} onChange={set('won_by')} style={modalInput} placeholder="If not us" />
+          </label>
+          <label style={field}>
+            <span style={label}>Lost reason</span>
+            <input value={f.lost_reason} onChange={set('lost_reason')} style={modalInput} placeholder="Why it didn't go our way" />
           </label>
         </div>
 
@@ -1246,7 +1286,79 @@ function AwardDocuments({ awardId }) {
   );
 }
 
-function AwardedLotModal({ row, onSave, onClose }) {
+function PaymentInstalments({ awardId, onChange }) {
+  const [rows, setRows] = useState([]);
+  const [err, setErr] = useState('');
+  const [f, setF] = useState({ due_date: '', amount: '', notes: '' });
+
+  const load = useCallback(async () => {
+    try {
+      setRows(await DB.fetchPaymentInstalments(awardId));
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  }, [awardId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const add = async () => {
+    if (!f.due_date && !f.amount) return;
+    try {
+      await DB.addPaymentInstalment(awardId, { due_date: f.due_date || null, amount: f.amount, notes: f.notes });
+      setF({ due_date: '', amount: '', notes: '' });
+      await load();
+      onChange?.();
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  };
+
+  const togglePaid = async (r) => {
+    try {
+      await DB.updatePaymentInstalment(r.id, { paid: !r.paid, paid_at: !r.paid ? new Date().toISOString().slice(0, 10) : null });
+      await load();
+      onChange?.();
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  };
+
+  const del = async (id) => {
+    try {
+      await DB.removePaymentInstalment(id);
+      await load();
+      onChange?.();
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  };
+
+  return (
+    <div>
+      {err && <div style={{ fontSize: 12, color: C.red, marginBottom: 8 }}>{err}</div>}
+      {rows.map(r => (
+        <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '5px 0', borderTop: `1px solid ${C.bdr}`, fontSize: 12.5 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, cursor: 'pointer' }}>
+            <input type="checkbox" checked={!!r.paid} onChange={() => togglePaid(r)} />
+            <span style={{ textDecoration: r.paid ? 'line-through' : 'none', color: r.paid ? C.sub : C.txt }}>
+              {r.due_date || 'No date'} · {r.amount || '-'}{r.notes ? ` · ${r.notes}` : ''}
+            </span>
+          </label>
+          <button onClick={() => del(r.id)} style={{ background: 'none', border: 'none', color: C.red, cursor: 'pointer', fontSize: 11 }}>Delete</button>
+        </div>
+      ))}
+      {!rows.length && <div style={{ fontSize: 12, color: C.sub, padding: '5px 0' }}>No instalments added yet.</div>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) minmax(90px, 1fr) minmax(120px, 1.4fr) auto', gap: 8, marginTop: 8 }}>
+        <input type="date" value={f.due_date} onChange={e => setF(prev => ({ ...prev, due_date: e.target.value }))} style={modalInput} />
+        <input value={f.amount} onChange={e => setF(prev => ({ ...prev, amount: e.target.value }))} placeholder="Amount" style={modalInput} />
+        <input value={f.notes} onChange={e => setF(prev => ({ ...prev, notes: e.target.value }))} placeholder="e.g. 1st instalment" style={modalInput} />
+        <button onClick={add} style={smallBtn}>Add</button>
+      </div>
+    </div>
+  );
+}
+
+function AwardedLotModal({ row, onSave, onClose, onInstalmentsChange }) {
   const isNew = !row?.id;
   const [f, setF] = useState({
     source: row?.source || 'IREPS',
@@ -1369,6 +1481,12 @@ function AwardedLotModal({ row, onSave, onClose }) {
             <input value={f.amount_paid} onChange={set('amount_paid')} style={modalInput} />
           </label>
         </div>
+        <div style={{ fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 6 }}>Instalments (optional — if payment is split into more than one)</div>
+        {saved?.id ? (
+          <div style={{ marginBottom: 14 }}><PaymentInstalments awardId={saved.id} onChange={onInstalmentsChange} /></div>
+        ) : (
+          <div style={{ fontSize: 12, color: C.sub, marginBottom: 14 }}>Save this award first to add instalments.</div>
+        )}
 
         <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 8 }}>Delivery &amp; lifting</div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 12, marginBottom: 14 }}>
@@ -1769,6 +1887,7 @@ export default function App() {
   const [externalLots, setExternalLots] = useState([]);
   const [editExternalLot, setEditExternalLot] = useState(undefined); // undefined = modal closed, null = new
   const [awardedLots, setAwardedLots] = useState([]);
+  const [paymentInstalments, setPaymentInstalments] = useState([]);
   const [editAward, setEditAward] = useState(undefined); // undefined = modal closed, null = new
   const [liftedMaterial, setLiftedMaterial] = useState([]);
   const [editLifting, setEditLifting] = useState(undefined); // undefined = modal closed, null = new
@@ -2080,6 +2199,38 @@ export default function App() {
     return items;
   }, [bookmarks, externalLots]);
 
+  // Payment/lifting deadlines from awarded_lots, plus any individual
+  // instalment due dates, not yet done and not cancelled -- surfaced on the
+  // Dashboard so a due date doesn't just sit unnoticed inside an award's
+  // own edit modal. Sorted soonest-first, overdue (negative days) included
+  // since that's the most urgent case, not something to hide.
+  const dueSoonItems = useMemo(() => {
+    const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+    const daysTo = (value) => {
+      if (!value) return null;
+      const d = new Date(value);
+      if (isNaN(d)) return null;
+      return Math.round((d - startOfToday) / 86400000);
+    };
+    const items = [];
+    for (const a of awardedLots) {
+      if (a.status === 'cancelled') continue;
+      if (a.payment_due_date && a.payment_status !== 'paid') {
+        items.push({ key: `pay-${a.id}`, kind: 'Payment', title: a.title, when: a.payment_due_date, days: daysTo(a.payment_due_date), row: a });
+      }
+      if (a.delivery_due_date && a.status !== 'completed') {
+        items.push({ key: `lift-${a.id}`, kind: 'Lifting', title: a.title, when: a.delivery_due_date, days: daysTo(a.delivery_due_date), row: a });
+      }
+    }
+    for (const p of paymentInstalments) {
+      if (p.paid || !p.due_date) continue;
+      const award = awardedLots.find(a => a.id === p.award_id);
+      items.push({ key: `inst-${p.id}`, kind: 'Instalment', title: award?.title || `Award #${p.award_id}`, when: p.due_date, days: daysTo(p.due_date), row: award || {}, amount: p.amount });
+    }
+    items.sort((x, y) => (x.days ?? 999999) - (y.days ?? 999999));
+    return items;
+  }, [awardedLots, paymentInstalments]);
+
   useEffect(() => {
     if (!supabase) { setSession(null); return; }
     DB.getSession().then(setSession);
@@ -2252,6 +2403,15 @@ export default function App() {
     }
   }, []);
 
+  const loadPaymentInstalments = useCallback(async () => {
+    try {
+      const rows = await DB.fetchAllPaymentInstalments();
+      setPaymentInstalments(rows);
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  }, []);
+
   // One-time load of everything else on sign-in. loadLots is deliberately
   // run from its own effect below (keyed to the actual filter values)
   // rather than listed here -- see the comment on loadLots for why mixing
@@ -2266,10 +2426,11 @@ export default function App() {
       loadAwardedLots();
       loadLiftedMaterial();
       loadSaleOrders();
+      loadPaymentInstalments();
       DB.fetchLatestScan().then(setLatestScan).catch(() => {});
       DB.fetchLatestScans().then(setLatestScans).catch(() => {});
     }
-  }, [sessionUserId, loadBookmarks, loadKeywords, loadAlertRules, loadSkippedLots, loadExternalLots, loadAwardedLots, loadLiftedMaterial, loadSaleOrders]);
+  }, [sessionUserId, loadBookmarks, loadKeywords, loadAlertRules, loadSkippedLots, loadExternalLots, loadAwardedLots, loadLiftedMaterial, loadSaleOrders, loadPaymentInstalments]);
 
   // Lots tab: (re)load whenever the user signs in or actually changes a
   // filter -- loadLots's own useCallback deps are the real primitive
@@ -2760,6 +2921,29 @@ export default function App() {
         </nav>
         <div className="app-content" style={{ padding: 20, flex: 1, minWidth: 0 }}>
       {activeTab === 'dashboard' && (<>
+        {dueSoonItems.length > 0 && (
+          <div style={{ marginBottom: 26 }}>
+            <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>Due soon</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {dueSoonItems.slice(0, 8).map(item => (
+                <button key={item.key} onClick={() => setEditAward(item.row)}
+                  style={{
+                    display: 'flex', justifyContent: 'space-between', alignItems: 'center', textAlign: 'left',
+                    background: C.surf, borderRadius: 8, border: `1px solid ${item.days !== null && item.days <= 0 ? C.red : C.bdr}`,
+                    padding: '8px 12px', fontSize: 12.5, cursor: 'pointer', color: C.txt,
+                  }}>
+                  <span>
+                    <strong>{item.kind}</strong> · {item.title}{item.amount ? ` · ${item.amount}` : ''}
+                  </span>
+                  <span style={{ fontWeight: 700, color: item.days !== null && item.days <= 0 ? C.red : item.days !== null && item.days <= 3 ? C.amber : C.sub }}>
+                    {item.when} ({formatDaysTo(item.days)})
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <h2 style={{ fontSize: 15, margin: '0 0 10px' }}>Scan status by source</h2>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 26 }}>
           {['IREPS', 'Matex', 'MSTC'].map(src => {
@@ -4008,7 +4192,7 @@ export default function App() {
       {detailLot && <LotDetailModal row={detailLot} onClose={() => setDetailLot(null)} />}
       {editWatchRow && <WatchlistEditModal row={editWatchRow} onSave={saveBookmark} onClose={() => setEditWatchRow(null)} />}
       {editExternalLot !== undefined && <ExternalLotModal row={editExternalLot} onSave={saveExternalLot} onClose={() => setEditExternalLot(undefined)} />}
-      {editAward !== undefined && <AwardedLotModal row={editAward} onSave={saveAward} onClose={() => setEditAward(undefined)} />}
+      {editAward !== undefined && <AwardedLotModal row={editAward} onSave={saveAward} onClose={() => setEditAward(undefined)} onInstalmentsChange={loadPaymentInstalments} />}
       {editLifting !== undefined && <LiftedMaterialModal row={editLifting} onSave={saveLifting} onClose={() => setEditLifting(undefined)} />}
       {editSaleOrder !== undefined && <SaleOrderModal row={editSaleOrder} onSave={saveSaleOrder} onClose={() => setEditSaleOrder(undefined)} />}
     </div>

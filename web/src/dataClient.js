@@ -577,6 +577,37 @@ export async function removeLiftedMaterial(id) {
   if (error) throw error;
 }
 
+// ── Payment instalments (per signed-in user, one award can have several) ──
+export async function fetchPaymentInstalments(awardId) {
+  const { data, error } = await supabase.from('payment_instalments').select('*').eq('award_id', awardId).order('due_date', { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function fetchAllPaymentInstalments() {
+  const { data, error } = await supabase.from('payment_instalments').select('*').order('due_date', { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function addPaymentInstalment(awardId, fields) {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const userId = sessionData?.session?.user?.id;
+  if (!userId) throw new Error('Not signed in');
+  const { error } = await supabase.from('payment_instalments').insert({ user_id: userId, award_id: awardId, ...fields });
+  if (error) throw error;
+}
+
+export async function updatePaymentInstalment(id, fields) {
+  const { error } = await supabase.from('payment_instalments').update(fields).eq('id', id);
+  if (error) throw error;
+}
+
+export async function removePaymentInstalment(id) {
+  const { error } = await supabase.from('payment_instalments').delete().eq('id', id);
+  if (error) throw error;
+}
+
 // ── Sale orders (per signed-in user) ────────────────────────────────────
 export async function fetchSaleOrders() {
   const { data, error } = await supabase.from('sale_orders').select('*').order('created_at', { ascending: false });

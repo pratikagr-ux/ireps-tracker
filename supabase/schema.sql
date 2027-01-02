@@ -403,3 +403,36 @@ create table if not exists whatsapp_outbox (
 alter table alert_rules add column if not exists exclude_keywords text[];
 
 alter table whatsapp_outbox enable row level security;
+
+-- Phase 19: loss reason, separate inspection/lifting names + inspection
+-- expense (bookmarks + external_lots), and a payment_instalments table for
+-- awarded_lots (a win's payment is often split into several tranches, not
+-- one due date/amount).
+alter table bookmarks add column if not exists lost_reason text;
+alter table bookmarks add column if not exists inspected_by text;
+alter table bookmarks add column if not exists lifted_by text;
+alter table bookmarks add column if not exists inspection_expense text;
+
+alter table external_lots add column if not exists lost_reason text;
+alter table external_lots add column if not exists inspected_by text;
+alter table external_lots add column if not exists lifted_by text;
+alter table external_lots add column if not exists inspection_expense text;
+
+create table if not exists payment_instalments (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  award_id bigint not null references awarded_lots(id) on delete cascade,
+  due_date date,
+  amount text,
+  paid boolean not null default false,
+  paid_at date,
+  notes text,
+  created_at timestamptz not null default now()
+);
+
+alter table payment_instalments enable row level security;
+
+create policy "users manage their own payment instalments"
+  on payment_instalments for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
